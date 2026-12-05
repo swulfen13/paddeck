@@ -1,0 +1,14 @@
+# Dependencies / build output
+node_modules/
+target/
+dist/
+.expo/
+
+# Personal companion data – never commit these
+paddeck-token.txt
+spotify.json
+
+# OS files
+.DS_Store
+Thumbs.db
+*.log

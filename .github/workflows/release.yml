@@ -1,0 +1,36 @@
+name: Release
+
+# Push a tag like v0.1.0 → builds PadDeck-Companion.exe and attaches it to a GitHub release.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  companion:
+    name: Build PadDeck-Companion.exe
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build
+        working-directory: companion
+        run: cargo build --release
+      - name: Rename
+        run: Copy-Item companion/target/release/paddeck-companion.exe PadDeck-Companion.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PadDeck-Companion
+          path: PadDeck-Companion.exe
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: PadDeck-Companion.exe
+          generate_release_notes: true
+          body: |
+            **Download `PadDeck-Companion.exe`**, put it next to `start.bat` from this repository and double-click `start.bat`.
+            Full guide: see the README.

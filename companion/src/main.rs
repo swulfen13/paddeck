@@ -1,0 +1,435 @@
+//! PadDeck Companion
+//!
+//! Startet einen WebSocket-Server im lokalen Netz. Das iPad verbindet sich,
+//! schickt den Verbindungscode und kann dann Befehle senden. Der PC schickt
+//! laufend den Status zurück: Musik, Lautstärken, Mikrofon, offene Apps.
+
+#![cfg_attr(not(windows), allow(dead_code))]
+
+mod keys;
+mod launcher;
+mod media;
+mod potato;
+mod protocol;
+mod spotify;
+mod stats;
+mod system;
+
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+use base64::Engine;
+use futures_util::{SinkExt, StreamExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{broadcast, Notify};
+use tokio_tungstenite::tungstenite::Message;
+
+use media::{MediaAction, MediaState};
+use protocol::{ClientMsg, ServerMsg};
+use stats::StatsCmd;
+use system::SysCmd;
+
+const DEFAULT_PORT: u16 = 39871;
+const MEDIA_POLL_EVERY: Duration = Duration::from_millis(700);
+const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
+
+struct Shared {
+    token: String,
+    pc_name: String,
+    /// Letzter Stand je Art ("media", "audio", "windows") als fertiges JSON, für neue Verbindungen.
+    latest: Mutex<BTreeMap<&'static str, String>>,
+    /// Jede Änderung geht an alle verbundenen iPads.
+    updates: broadcast::Sender<String>,
+    /// Weckt die Medien-Abfrage nach einem Befehl sofort auf.
+    media_refresh: Notify,
+    /// Befehle an den System-Thread (Audio, Fenster, Tasten).
+    system: Mutex<mpsc::Sender<SysCmd>>,
+    /// Befehle an den Systemmonitor (Prozess beenden).
+    stats: Mutex<mpsc::Sender<StatsCmd>>,
+    /// Programme aus dem Startmenü (ID -> Pfad), für "app.launch".
+    catalog: Mutex<launcher::Catalog>,
+    /// Befehle an die Potato-Clips-Brücke (Soundboard).
+    potato: Mutex<mpsc::Sender<potato::PotatoCmd>>,
+    /// Befehle an die Spotify-Anbindung (Playlists).
+    spotify: Mutex<mpsc::Sender<spotify::SpotifyCmd>>,
+}
+
+impl Shared {
+    fn publish(&self, kind: &'static str, json: String) {
+        self.latest.lock().unwrap().insert(kind, json.clone());
+        let _ = self.updates.send(json); // Fehler = gerade niemand verbunden
+    }
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let port = std::env::var("PADDECK_PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(DEFAULT_PORT);
+
+    let token = load_or_create_token()?;
+    let pc_name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "PC".into());
+    let (updates, _) = broadcast::channel(64);
+
+    // Der System-Thread braucht `publish`, `Shared` braucht den Sender des Threads:
+    // deshalb zuerst einen Platzhalter-Sender und danach den echten eintragen.
+    let (placeholder, _) = mpsc::channel();
+    let (stats_placeholder, _) = mpsc::channel();
+    let (potato_placeholder, _) = mpsc::channel();
+    let (spotify_placeholder, _) = mpsc::channel();
+    let shared = Arc::new(Shared {
+        token,
+        pc_name,
+        latest: Mutex::new(BTreeMap::new()),
+        updates,
+        media_refresh: Notify::new(),
+        system: Mutex::new(placeholder),
+        stats: Mutex::new(stats_placeholder),
+        catalog: Mutex::new(launcher::Catalog::default()),
+        potato: Mutex::new(potato_placeholder),
+        spotify: Mutex::new(spotify_placeholder),
+    });
+    let for_thread = shared.clone();
+    let system_tx = system::spawn(move |kind, json| for_thread.publish(kind, json));
+    *shared.system.lock().unwrap() = system_tx;
+    let for_stats = shared.clone();
+    let stats_tx = stats::spawn(move |kind, json| for_stats.publish(kind, json));
+    *shared.stats.lock().unwrap() = stats_tx;
+    let for_potato = shared.clone();
+    let potato_tx = potato::spawn(move |kind, json| for_potato.publish(kind, json));
+    *shared.potato.lock().unwrap() = potato_tx;
+    let for_spotify = shared.clone();
+    let spotify_tx = spotify::spawn(move |kind, json| for_spotify.publish(kind, json));
+    *shared.spotify.lock().unwrap() = spotify_tx;
+
+    let listener = TcpListener::bind(("0.0.0.0", port))
+        .await
+        .with_context(|| format!("Port {port} ist belegt – läuft PadDeck schon?"))?;
+
+    print_banner(&shared, port);
+    tokio::spawn(poll_media(shared.clone()));
+    tokio::spawn(scan_launcher(shared.clone()));
+
+    loop {
+        let (stream, addr) = listener.accept().await?;
+        let shared = shared.clone();
+        tokio::spawn(async move {
+            if let Err(e) = handle_client(stream, addr, shared).await {
+                println!("[{addr}] getrennt: {e}");
+            }
+        });
+    }
+}
+
+/// Fragt regelmäßig den Medien-Status ab und schickt Änderungen raus.
+async fn poll_media(shared: Arc<Shared>) {
+    let mut last: Option<Option<MediaState>> = None;
+    let mut cover_key: Option<String> = None;
+    let mut cover_tries = 0;
+    loop {
+        let now = tokio::task::spawn_blocking(media::state)
+            .await
+            .unwrap_or(None);
+        if last.as_ref() != Some(&now) {
+            shared.publish(
+                "media",
+                ServerMsg::State {
+                    media: now.as_ref(),
+                }
+                .json(),
+            );
+        }
+
+        // Albumcover nur bei Songwechsel schicken (ist groß). Manche Apps liefern es
+        // erst kurz nach dem Wechsel – dann ein paar Mal erneut versuchen.
+        let key = now.as_ref().map(|m| m.track_key());
+        if key != cover_key {
+            cover_key = key.clone();
+            cover_tries = 0;
+        }
+        if let Some(key) = key.filter(|_| cover_tries < 4) {
+            cover_tries += 1;
+            let cover = tokio::task::spawn_blocking(media::cover)
+                .await
+                .ok()
+                .flatten();
+            let found = cover.is_some();
+            let json = serde_json::json!({
+                "type": "cover",
+                "key": key,
+                "mime": cover.as_ref().map(|c| c.mime.clone()),
+                "data": cover.map(|c| base64::engine::general_purpose::STANDARD.encode(c.bytes)),
+            });
+            shared.publish("cover", json.to_string());
+            if found {
+                cover_tries = 4;
+            }
+        }
+
+        last = Some(now);
+        tokio::select! {
+            _ = tokio::time::sleep(MEDIA_POLL_EVERY) => {}
+            _ = shared.media_refresh.notified() => {
+                // Der App kurz Zeit geben, ihren Zustand zu ändern.
+                tokio::time::sleep(Duration::from_millis(150)).await;
+            }
+        }
+    }
+}
+
+/// Startmenü beim Start und dann jede Minute neu einlesen (neu installierte Spiele tauchen auf).
+async fn scan_launcher(shared: Arc<Shared>) {
+    loop {
+        if let Ok(catalog) = tokio::task::spawn_blocking(launcher::scan).await {
+            let changed = shared.catalog.lock().unwrap().items != catalog.items;
+            if changed {
+                let json = serde_json::to_string(&launcher::LauncherState {
+                    kind: "launcher",
+                    items: &catalog.items,
+                })
+                .unwrap_or_default();
+                println!("Startmenü: {} Programme gefunden", catalog.items.len());
+                *shared.catalog.lock().unwrap() = catalog;
+                shared.publish("launcher", json);
+            }
+        }
+        tokio::time::sleep(Duration::from_secs(60)).await;
+    }
+}
+
+async fn handle_client(stream: TcpStream, addr: SocketAddr, shared: Arc<Shared>) -> Result<()> {
+    stream.set_nodelay(true).ok();
+    let ws = tokio_tungstenite::accept_async(stream).await?;
+    let (mut tx, mut rx) = ws.split();
+
+    // 1. Begrüßung mit Code abwarten
+    let hello = tokio::time::timeout(HELLO_TIMEOUT, rx.next())
+        .await
+        .context("kein Hello erhalten")?;
+    let device = match hello {
+        Some(Ok(Message::Text(text))) => match serde_json::from_str::<ClientMsg>(&text) {
+            Ok(ClientMsg::Hello { token, device }) if token.trim() == shared.token => {
+                device.unwrap_or_else(|| "iPad".into())
+            }
+            _ => {
+                let msg = ServerMsg::Error {
+                    message: "Falscher Verbindungscode",
+                }
+                .json();
+                tx.send(Message::Text(msg)).await.ok();
+                anyhow::bail!("falscher Code");
+            }
+        },
+        _ => anyhow::bail!("unerwartete erste Nachricht"),
+    };
+    println!("[{addr}] verbunden: {device}");
+
+    let welcome = ServerMsg::Welcome {
+        pc: &shared.pc_name,
+        version: env!("CARGO_PKG_VERSION"),
+    };
+    tx.send(Message::Text(welcome.json())).await?;
+    let mut updates = shared.updates.subscribe();
+    let snapshot: Vec<String> = shared.latest.lock().unwrap().values().cloned().collect();
+    for json in snapshot {
+        tx.send(Message::Text(json)).await?;
+    }
+
+    // 2. Befehle empfangen und Status weiterleiten
+    loop {
+        tokio::select! {
+            incoming = rx.next() => match incoming {
+                Some(Ok(Message::Text(text))) => handle_text(&text, &shared).await,
+                Some(Ok(Message::Close(_))) | None => break,
+                Some(Ok(_)) => {} // Ping/Pong/Binär ignorieren
+                Some(Err(e)) => return Err(e.into()),
+            },
+            update = updates.recv() => match update {
+                Ok(json) => tx.send(Message::Text(json)).await?,
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    // Zu langsam gewesen: einfach den aktuellen Stand von allem schicken.
+                    let snapshot: Vec<String> = shared.latest.lock().unwrap().values().cloned().collect();
+                    for json in snapshot {
+                        tx.send(Message::Text(json)).await?;
+                    }
+                }
+                Err(broadcast::error::RecvError::Closed) => break,
+            },
+        }
+    }
+    println!("[{addr}] {device} hat getrennt");
+    Ok(())
+}
+
+async fn handle_text(text: &str, shared: &Shared) {
+    let (action, target, value, combo) = match serde_json::from_str::<ClientMsg>(text) {
+        Ok(ClientMsg::Cmd {
+            action,
+            target,
+            value,
+            combo,
+        }) => (action, target, value, combo),
+        Ok(ClientMsg::Hello { .. }) => return,
+        Err(e) => {
+            println!("Kaputte Nachricht ({e}): {text}");
+            return;
+        }
+    };
+
+    if let Some(a) = MediaAction::parse(&action) {
+        let _ = tokio::task::spawn_blocking(move || media::run(a)).await;
+        shared.media_refresh.notify_one();
+        return;
+    }
+
+    if let Some(cmd) = spotify::SpotifyCmd::parse(&action, target.clone(), value) {
+        println!("Befehl: {action}");
+        let _ = shared.spotify.lock().unwrap().send(cmd);
+        return;
+    }
+
+    if let Some(cmd) = potato::PotatoCmd::parse(&action, target.clone()) {
+        println!("Befehl: {action}");
+        let _ = shared.potato.lock().unwrap().send(cmd);
+        return;
+    }
+
+    if let Some(p) = launcher::Power::parse(&action) {
+        println!("Befehl: {action}");
+        let _ = tokio::task::spawn_blocking(move || launcher::power(p)).await;
+        return;
+    }
+
+    if action == "app.launch" {
+        let path = target
+            .as_ref()
+            .and_then(|t| shared.catalog.lock().unwrap().paths.get(t).cloned());
+        match path {
+            Some(path) => {
+                println!("Starte: {}", path.display());
+                let _ = tokio::task::spawn_blocking(move || launcher::launch(&path)).await;
+            }
+            None => println!("app.launch: unbekannte ID {target:?}"),
+        }
+        return;
+    }
+
+    if action == "process.kill" {
+        match target {
+            Some(target) => {
+                println!("Befehl: Prozess beenden: {target}");
+                let _ = shared.stats.lock().unwrap().send(StatsCmd::Kill { target });
+            }
+            None => println!("process.kill ohne target"),
+        }
+        return;
+    }
+
+    let cmd = match (action.as_str(), target, value, combo) {
+        ("audio.setVolume", Some(target), Some(value), _) => SysCmd::SetVolume { target, value },
+        ("audio.toggleMute", Some(target), _, _) => SysCmd::ToggleMute { target },
+        ("mic.toggleMute", _, _, _) => SysCmd::ToggleMic,
+        ("window.focus", Some(target), _, _) => SysCmd::Focus { target },
+        ("keys.send", _, _, Some(combo)) => SysCmd::Keys { combo },
+        ("spotify.like", _, _, _) => SysCmd::SpotifyLike,
+        ("audio.setOutput", Some(id), _, _) => SysCmd::SetOutput { id },
+        ("audio.setInput", Some(id), _, _) => SysCmd::SetInput { id },
+        _ => {
+            println!("Unbekannter oder unvollständiger Befehl: {text}");
+            return;
+        }
+    };
+    if !matches!(cmd, SysCmd::SetVolume { .. }) {
+        println!("Befehl: {action}");
+    }
+    let _ = shared.system.lock().unwrap().send(cmd);
+}
+
+/// Der Verbindungscode bleibt gleich, solange die Datei neben der .exe liegt.
+fn load_or_create_token() -> Result<String> {
+    let path = token_path();
+    if let Ok(existing) = std::fs::read_to_string(&path) {
+        let t = existing.trim().to_string();
+        if t.len() == 6 && t.chars().all(|c| c.is_ascii_digit()) {
+            return Ok(t);
+        }
+    }
+    let t = format!("{:06}", rand::random::<u32>() % 1_000_000);
+    std::fs::write(&path, &t)
+        .with_context(|| format!("kann {} nicht schreiben", path.display()))?;
+    Ok(t)
+}
+
+fn token_path() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("paddeck-token.txt")
+}
+
+/// Alle IPv4-Adressen; virtuelle Adapter (Hyper-V, VirtualBox, VPN) markiert.
+fn local_ips() -> Vec<(String, String, bool)> {
+    let mut out = Vec::new();
+    if let Ok(list) = local_ip_address::list_afinet_netifas() {
+        for (name, ip) in list {
+            let std::net::IpAddr::V4(v4) = ip else {
+                continue;
+            };
+            if v4.is_loopback() || v4.is_link_local() {
+                continue;
+            }
+            let lower = name.to_lowercase();
+            let virtual_ = [
+                "vethernet",
+                "virtualbox",
+                "vmware",
+                "hyper-v",
+                "wsl",
+                "vpn",
+                "tap",
+                "tailscale",
+                "zerotier",
+            ]
+            .iter()
+            .any(|v| lower.contains(v))
+                || v4.octets()[0] == 172
+                || (v4.octets()[0] == 192 && v4.octets()[1] == 168 && v4.octets()[2] == 56);
+            out.push((v4.to_string(), name, virtual_));
+        }
+    }
+    out.sort_by_key(|(_, _, v)| *v);
+    out
+}
+
+fn print_banner(shared: &Shared, port: u16) {
+    println!();
+    println!("  PadDeck Companion v{}", env!("CARGO_PKG_VERSION"));
+    println!("  ─────────────────────────────");
+    println!("  PC:     {}", shared.pc_name);
+    println!("  Port:   {port}");
+    println!("  Code:   {}", shared.token);
+    println!();
+    let ips = local_ips();
+    if ips.is_empty() {
+        println!("  IP:     nicht gefunden – im Terminal 'ipconfig' eingeben");
+    }
+    for (i, (ip, name, virtual_)) in ips.iter().enumerate() {
+        let tag = if i == 0 && !virtual_ {
+            "  <- diese aufs iPad"
+        } else if *virtual_ {
+            "  (virtuell, nicht nehmen)"
+        } else {
+            ""
+        };
+        println!("  IP:     {ip:<16} {name}{tag}");
+    }
+    println!();
+    println!("  Windows fragt evtl. nach der Firewall: 'Private Netzwerke' erlauben.");
+    println!();
+}

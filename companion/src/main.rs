@@ -6,6 +6,7 @@
 
 #![cfg_attr(not(windows), allow(dead_code))]
 
+mod commands;
 mod keys;
 mod launcher;
 mod media;

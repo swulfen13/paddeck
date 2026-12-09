@@ -553,6 +553,7 @@ fn volume(s: &str, words: &[&str], ctx: &Context) -> Option<Outcome> {
 }
 
 /// Hinweise für Whisper: diese Wörter kommen oft vor (verbessert die Erkennung von Namen).
+#[cfg_attr(not(feature = "voice"), allow(dead_code))]
 pub fn prompt_hint(ctx: &Context) -> String {
     let mut names: Vec<&str> = Vec::new();
     names.extend(ctx.audio_apps.iter().map(|a| a.1.as_str()));

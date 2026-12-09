@@ -434,9 +434,11 @@ async fn client_loop(tx: &mut WsTx, rx: &mut WsRx, shared: &Arc<Shared>) -> Resu
                 Some(Ok(Message::Binary(bytes))) => {
                     // Sprachaufnahme vom Gerät: 16 kHz, mono, i16 little endian
                     let pcm: Vec<i16> = bytes
-                        .chunks_exact(2)
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
                         .take(voice::MAX_CLIENT_SAMPLES)
-                        .map(|b| i16::from_le_bytes([b[0], b[1]]))
+                        .map(|b| i16::from_le_bytes(*b))
                         .collect();
                     let _ = shared.voice.lock().unwrap().send(voice::VoiceCmd::Audio(pcm));
                 }

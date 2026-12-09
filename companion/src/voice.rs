@@ -10,6 +10,8 @@
 //! Das Sprachmodell (~140 MB) lädt die Companion beim ersten Benutzen herunter.
 //! Ohne Cargo-Feature `voice` meldet dieses Modul nur "nicht verfügbar".
 
+#![cfg_attr(not(feature = "voice"), allow(dead_code))]
+
 use serde::Serialize;
 use serde_json::Value;
 

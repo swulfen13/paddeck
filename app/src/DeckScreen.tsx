@@ -2,9 +2,10 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Haptics from 'expo-haptics';
 import { useKeepAwake } from 'expo-keep-awake';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { DeckContext, DeckData } from './DeckContext';
+import { useDialog } from './dialog';
 import { AddWidgetSheet, ConfigSheet } from './EditSheets';
 import { Grid } from './Grid';
 import {
@@ -41,8 +42,10 @@ const STATUS_TEXT: Record<Status, string> = {
 };
 
 export function DeckScreen({ settings, onLeave }: Props) {
-  useKeepAwake();
+  // Im Browser geht das nur mit HTTPS – dort still ignorieren (iPad: Automatische Sperre aus).
+  useKeepAwake(undefined, { suppressDeactivateWarnings: true });
   const companion = useCompanion(settings);
+  const dialog = useDialog();
   const { status, pcName, error, send } = companion;
   const online = status === 'connected';
 
@@ -92,7 +95,7 @@ export function DeckScreen({ settings, onLeave }: Props) {
   const deleteWidget = (id: string) => {
     if (!tab) return;
     const w = tab.widgets.find((x) => x.id === id);
-    Alert.alert(`${w ? WIDGETS[w.type].name : 'Widget'} entfernen?`, undefined, [
+    dialog.alert(`${w ? WIDGETS[w.type].name : 'Widget'} entfernen?`, undefined, [
       { text: 'Abbrechen', style: 'cancel' },
       {
         text: 'Entfernen',
@@ -108,7 +111,7 @@ export function DeckScreen({ settings, onLeave }: Props) {
     const spot = findFreeSpot(tab, spec.size[0], spec.size[1]) ?? findFreeSpot(tab, spec.min[0], spec.min[1]);
     setAdding(false);
     if (!spot) {
-      Alert.alert(
+      dialog.alert(
         'Kein Platz',
         `Für „${spec.name}“ ist auf diesem Tab kein Platz frei. Verkleinere oder entferne ein Widget.`,
       );
@@ -151,17 +154,13 @@ export function DeckScreen({ settings, onLeave }: Props) {
       tabs.splice(j, 0, t);
       update({ ...layout, tabs });
     };
-    Alert.alert(t.name, 'Was möchtest du mit diesem Tab machen?', [
+    dialog.alert(t.name, 'Was möchtest du mit diesem Tab machen?', [
       {
         text: 'Umbenennen',
         onPress: () =>
-          Alert.prompt(
-            'Tab umbenennen',
-            undefined,
-            (name) => name?.trim() && updateTab(t.id, (x) => ({ ...x, name: name.trim() })),
-            'plain-text',
-            t.name,
-          ),
+          dialog.prompt('Tab umbenennen', t.name, (name) => {
+            if (name.trim()) updateTab(t.id, (x) => ({ ...x, name: name.trim() }));
+          }),
       },
       ...(i > 0 ? [{ text: 'Nach links', onPress: () => moveTo(i - 1) }] : []),
       ...(i < layout.tabs.length - 1 ? [{ text: 'Nach rechts', onPress: () => moveTo(i + 1) }] : []),
@@ -183,7 +182,7 @@ export function DeckScreen({ settings, onLeave }: Props) {
   };
 
   const resetLayout = () =>
-    Alert.alert('Alles zurücksetzen?', 'Alle Tabs und Widgets werden auf den Anfangszustand gesetzt.', [
+    dialog.alert('Alles zurücksetzen?', 'Alle Tabs und Widgets werden auf den Anfangszustand gesetzt.', [
       { text: 'Abbrechen', style: 'cancel' },
       {
         text: 'Zurücksetzen',

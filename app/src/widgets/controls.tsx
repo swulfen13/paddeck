@@ -1,7 +1,8 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { useDeck } from '../DeckContext';
+import { useDialog } from '../dialog';
 import { Command } from '../protocol';
 import { colors, radius } from '../theme';
 import { Card, EmptyNote, IconName, Tile, badgeColor, initial, pressedStyle } from '../ui';
@@ -25,11 +26,12 @@ export const KEY_ACTIONS: { value: string; label: string }[] = [
 /** Frei belegbare Taste: Tastenkombi oder Sonderaktion. */
 export function KeyWidget({ widget, height, width }: WidgetProps) {
   const { press } = useDeck();
+  const dialog = useDialog();
   const c = widget.config ?? {};
   const run = () => {
     if (c.action) press({ action: c.action } as Command);
     else if (c.combo) press({ action: 'keys.send', combo: c.combo });
-    else Alert.alert('Taste ist noch leer', 'Im Bearbeiten-Modus auf das Zahnrad tippen und eine Aktion wählen.');
+    else dialog.alert('Taste ist noch leer', 'Im Bearbeiten-Modus auf das Zahnrad tippen und eine Aktion wählen.');
   };
   return (
     <Tile
@@ -139,9 +141,10 @@ const POWER: PowerAction[] = [
 /** Sperren, Bildschirm aus, Energiesparen, Neustart, Herunterfahren. */
 export function PowerWidget({ width, height }: WidgetProps) {
   const { press } = useDeck();
+  const dialog = useDialog();
   const run = (p: PowerAction) => {
     if (!p.confirm) return press(p.cmd);
-    Alert.alert(`${p.label}?`, p.confirm, [
+    dialog.alert(`${p.label}?`, p.confirm, [
       { text: 'Abbrechen', style: 'cancel' },
       { text: p.label, style: 'destructive', onPress: () => press(p.cmd) },
     ]);

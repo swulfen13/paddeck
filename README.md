@@ -1,6 +1,6 @@
 # PadDeck – turn your iPad into a Stream Deck for your PC
 
-PadDeck is a free, open-source Stream Deck alternative: an **iPad app** (Expo / React Native) talks over your Wi-Fi to a small **Windows companion** that controls your PC.
+PadDeck is a free, open-source Stream Deck alternative. A small **companion program on your Windows PC** controls the PC and serves a touch dashboard as a **web app** – open it in Safari on your iPad (or any tablet/phone browser) and you're done. **No app store, no extra installs.**
 
 Build your own dashboard out of widgets – drag them around, resize them, put them on as many tabs as you like.
 
@@ -23,41 +23,23 @@ Everything is a widget: tap **Bearbeiten** (edit), then move, resize, add, delet
 
 ## Requirements
 
-- **Windows 10 or 11** PC
-- **iPad** (iPhone works too, but the layout is made for an iPad in landscape)
-- Both on the **same Wi-Fi / network**
-- On the PC: [Node.js](https://nodejs.org) (LTS) – only needed to start the app with Expo
-- On the iPad: **Expo Go** from the App Store
+- A **Windows 10 or 11** PC
+- An **iPad** (or any tablet / phone with a modern browser – the layout is made for an iPad in landscape)
+- Both in the **same Wi-Fi / network**
 
-## Quick start (about 5 minutes)
+## Quick start (2 minutes)
 
-### 1. Get the files
+1. Download **`PadDeck-Companion.exe`** from the [latest release](https://github.com/swulfen13/paddeck/releases/latest) and **double-click** it.
+   If Windows asks about the firewall, allow access for **private networks**.
+   (Windows SmartScreen may warn because the EXE isn't signed: *More info → Run anyway*.)
+2. The window shows a **link** and a **QR code**. On the iPad, **scan the QR code with the camera** (or type the link into Safari).
+3. PadDeck opens and connects automatically. Done!
 
-Download this repository: **Code → Download ZIP** and unpack it (or `git clone https://github.com/swulfen13/paddeck.git`).
+**Tip:** In Safari tap **Share → Add to Home Screen**. PadDeck then starts like an app, in full screen, already connected.
 
-### 2. Get the companion for your PC
+**Keep the screen on:** browsers only allow that over HTTPS, so set the iPad to *Settings → Display & Brightness → Auto-Lock → Never* while you use PadDeck.
 
-Download **`PadDeck-Companion.exe`** from the [latest release](https://github.com/swulfen13/paddeck/releases/latest) and put it into the unpacked folder (next to `start.bat`).
-
-> No Rust needed. If you prefer to build it yourself: install [Rust](https://rustup.rs) – `start.bat` then builds it automatically.
-
-### 3. Start everything
-
-Double-click **`start.bat`**. Two windows open:
-
-- **PadDeck Companion** – shows your **IP**, **port** and a **6-digit code**.
-  If Windows asks about the firewall, allow access for **private networks**.
-- **Expo** – installs the app packages the first time, then shows a **QR code**.
-
-### 4. Open the app on the iPad
-
-Open the **camera** on your iPad and scan the QR code – it opens in **Expo Go**.
-
-### 5. Connect
-
-Enter the **IP**, **port** and **code** from the companion window → **Verbinden**. Done!
-
-The iPad remembers the connection and reconnects automatically next time.
+The link contains your 6-digit pairing code (`http://<PC-IP>:39871/?code=123456`). Without the code you can still open the page, then type the code shown in the companion window.
 
 ## Optional: Spotify playlists
 
@@ -86,10 +68,10 @@ Lyrics come from [LRCLIB](https://lrclib.net), a free, community-run database of
 
 | Problem | Fix |
 |---|---|
-| iPad can't connect | Same Wi-Fi? Allow the companion in the Windows firewall (*private networks*). Use the IP the companion marks with `<- diese aufs iPad`, not one marked *virtuell* (Hyper-V, VirtualBox, VPN adapters). |
+| iPad can't open the page | Same Wi-Fi? Allow the companion in the Windows firewall (*private networks*). Use the link the companion prints – its IP is marked with `<- diese aufs iPad`; don't use IPs marked *virtuell* (Hyper-V, VirtualBox, VPN adapters). |
 | "Falscher Verbindungscode" | Use the code from the companion window. To get a new code, delete `paddeck-token.txt` next to the companion. |
-| Expo Go says the project is incompatible | Update Expo Go from the App Store (this project uses Expo SDK 58). |
-| QR code doesn't open | iPad and PC must be in the same network. In the Expo window press `s` to switch the connection type, or start with `npx expo start --tunnel`. |
+| Page shows "Diese Companion wurde ohne Web-App gebaut" | You built the companion yourself without building the web app first – see [Build from source](#build-from-source), or use the EXE from the release. |
+| Screen turns off | See *Keep the screen on* above. |
 | Music gets quiet with a Bluetooth headset | Windows switches Bluetooth headsets to "hands-free" mode when an app uses their microphone. Pick another microphone (widget *Mikrofon wählen*). |
 | Spotify: "Kein Spotify-Gerät aktiv" | Open Spotify on the PC once, then try again. |
 | Spotify: 403 | Premium needed, or your account isn't in the app's *User Management* (only for apps created by someone else). |
@@ -97,15 +79,14 @@ Lyrics come from [LRCLIB](https://lrclib.net), a free, community-run database of
 ## How it works
 
 ```
-iPad (Expo app)  ──  WebSocket over your LAN (JSON)  ──  PadDeck Companion (Windows, Rust)
-  widgets, layout editor, lyrics                            audio sessions (WASAPI), media (SMTC),
-                                                            windows & keys (Win32), system stats,
-                                                            Start menu launcher, Spotify Web API,
-                                                            Potato Clips bridge
+iPad / any browser                         PadDeck Companion (Windows, Rust) – one port, 39871
+  web app (Expo / React Native Web)  ──►   HTTP: serves the web app (embedded in the EXE)
+  widgets, layout editor, lyrics     ◄──►  WebSocket: audio (WASAPI), media (SMTC), windows & keys (Win32),
+                                           system stats, Start menu launcher, Spotify Web API, Potato Clips
 ```
 
-- **`app/`** – the iPad app (Expo SDK 58, TypeScript). Widgets live in `app/src/widgets/`.
-- **`companion/`** – the Windows companion (Rust). One file per area: `system.rs` (audio, windows, keys), `media.rs`, `stats.rs`, `launcher.rs`, `spotify.rs`, `potato.rs`.
+- **`app/`** – the dashboard (Expo SDK 58, TypeScript). The same code runs as a **web app** (embedded in the companion) and as a native app in **Expo Go**. Widgets live in `app/src/widgets/`.
+- **`companion/`** – the Windows companion (Rust). One file per area: `web.rs` (serves the web app), `system.rs` (audio, windows, keys), `media.rs`, `stats.rs`, `launcher.rs`, `spotify.rs`, `potato.rs`.
 - **`docs/PROTOCOL.md`** – all messages between app and companion.
 
 ### Security
@@ -117,21 +98,25 @@ iPad (Expo app)  ──  WebSocket over your LAN (JSON)  ──  PadDeck Compani
 ## Build from source
 
 ```powershell
-# Companion (needs Rust: https://rustup.rs)
-cd companion
-cargo run --release
-
-# App
+# 1. Web app (needs Node.js LTS: https://nodejs.org)
 cd app
 npm install
-npx expo start
+npx expo export --platform web     # -> app/dist, gets embedded into the companion
+
+# 2. Companion (needs Rust: https://rustup.rs)
+cd ../companion
+cargo run --release
 ```
+
+### Native app via Expo Go (for development)
+
+You can also run the dashboard as a native app: install **Expo Go** on the iPad, then run `start.bat` (starts the companion and `npx expo start`) and scan the QR code from the Expo window. In the app, enter IP, port and code from the companion window. Expo Go keeps the screen on by itself.
 
 Checks: `cargo test`, `cargo clippy` (companion) and `npx tsc --noEmit`, `npx expo lint` (app).
 
 ## Roadmap
 
-- Pairing via QR code and automatic discovery (needs an Expo dev build)
+- HTTPS on the local network (keeps the screen on, installable as PWA)
 - Auto-switch tabs when a game or app is in focus
 - Macros (several actions on one button)
 - English UI
@@ -147,14 +132,14 @@ Ideas and pull requests are welcome!
 
 ## Auf Deutsch
 
-PadDeck macht dein iPad zum Stream Deck für deinen Windows-PC: Mixer, Musik mit Karaoke-Lyrics, Spotify-Playlists, Tastenkombis, Task-Manager, Programme starten – alles als Widgets, die du selbst anordnest.
+PadDeck macht dein iPad zum Stream Deck für deinen Windows-PC – direkt im Browser: Mixer, Musik mit Karaoke-Lyrics, Spotify-Playlists, Tastenkombis, Task-Manager, Programme starten – alles als Widgets, die du selbst anordnest.
 
 **So startest du:**
 
-1. Repo als ZIP herunterladen und entpacken.
-2. **`PadDeck-Companion.exe`** aus dem [neuesten Release](https://github.com/swulfen13/paddeck/releases/latest) in den Ordner legen.
-3. [Node.js](https://nodejs.org) installieren (falls noch nicht da) und **`start.bat`** doppelklicken. Fragt Windows nach der Firewall: *Private Netzwerke* erlauben.
-4. Auf dem iPad **Expo Go** aus dem App Store installieren und den QR-Code mit der Kamera scannen.
-5. **IP, Port und Code** aus dem Companion-Fenster eingeben → **Verbinden**.
+1. **`PadDeck-Companion.exe`** aus dem [neuesten Release](https://github.com/swulfen13/paddeck/releases/latest) herunterladen und doppelklicken. Fragt Windows nach der Firewall: *Private Netzwerke* erlauben.
+2. Im Fenster stehen ein **Link** und ein **QR-Code**. Den QR-Code mit der **iPad-Kamera** scannen (oder den Link in Safari eintippen).
+3. PadDeck öffnet sich und ist verbunden. Fertig – kein App Store, kein Expo, kein Node nötig.
+
+Tipp: In Safari **Teilen → Zum Home-Bildschirm** – dann startet PadDeck wie eine App im Vollbild. Damit das Display an bleibt: *Einstellungen → Anzeige & Helligkeit → Automatische Sperre → Nie*.
 
 Spotify-Playlists und Soundboard sind optional – Anleitung siehe oben ([Spotify](#optional-spotify-playlists), [Potato Clips](#optional-soundboard-via-potato-clips)).

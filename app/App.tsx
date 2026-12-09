@@ -4,6 +4,7 @@ import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import { ConnectScreen } from './src/ConnectScreen';
 import { DeckScreen } from './src/DeckScreen';
+import { DialogProvider } from './src/dialog';
 import { ConnectionSettings, clearSettings, loadSettings, saveSettings } from './src/settings';
 import { colors } from './src/theme';
 
@@ -38,16 +39,18 @@ export default function App() {
   }, []);
 
   return (
-    <View style={styles.root}>
-      <StatusBar style="light" hidden />
-      {!loaded ? (
-        <ActivityIndicator color={colors.accent} style={{ flex: 1 }} />
-      ) : active ? (
-        <DeckScreen settings={active} onLeave={leave} />
-      ) : (
-        <ConnectScreen initial={saved} error={error} onConnect={connect} />
-      )}
-    </View>
+    <DialogProvider>
+      <View style={styles.root}>
+        <StatusBar style="light" hidden />
+        {!loaded ? (
+          <ActivityIndicator color={colors.accent} style={{ flex: 1 }} />
+        ) : active ? (
+          <DeckScreen settings={active} onLeave={leave} />
+        ) : (
+          <ConnectScreen initial={saved} error={error} onConnect={connect} />
+        )}
+      </View>
+    </DialogProvider>
   );
 }
 

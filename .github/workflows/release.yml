@@ -15,8 +15,18 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Build web app (gets embedded into the EXE)
+        working-directory: app
+        run: |
+          npm ci
+          npx expo export --platform web
       - uses: dtolnay/rust-toolchain@stable
-      - name: Build
+      - name: Build companion
         working-directory: companion
         run: cargo build --release
       - name: Rename
@@ -32,5 +42,6 @@ jobs:
           files: PadDeck-Companion.exe
           generate_release_notes: true
           body: |
-            **Download `PadDeck-Companion.exe`**, put it next to `start.bat` from this repository and double-click `start.bat`.
+            **Download `PadDeck-Companion.exe` and double-click it.** It shows a link and a QR code –
+            open it on your iPad (camera or Safari) and you're in. No other install needed.
             Full guide: see the README.

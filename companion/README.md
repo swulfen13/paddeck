@@ -1,6 +1,6 @@
 # PadDeck Companion (Windows)
 
-The PC side of PadDeck: a small console program that controls your PC for the iPad app. See the [main README](../README.md) for the full setup.
+The PC side of PadDeck: a small console program that controls your PC and serves the dashboard as a web app. See the [main README](../README.md) for the full setup.
 
 ## Run
 
@@ -12,7 +12,9 @@ From source (needs [Rust](https://rustup.rs)):
 cargo run --release
 ```
 
-The window shows your **IP**, **port** (39871) and a **6-digit code** – enter them in the app. Allow the firewall prompt for **private networks**.
+The window shows a **link with your pairing code** and a **QR code** – open it on the iPad. Allow the firewall prompt for **private networks**.
+
+To build it with the web app inside, run `npx expo export --platform web` in `../app` first (`build.rs` embeds `app/dist`; without it you get a page explaining this).
 
 - Other port: `$env:PADDECK_PORT=40000; .\PadDeck-Companion.exe`
 - New code: delete `paddeck-token.txt` next to the EXE.
@@ -22,7 +24,8 @@ The window shows your **IP**, **port** (39871) and a **6-digit code** – enter 
 
 | File | Area |
 |---|---|
-| `main.rs` | WebSocket server, pairing code, routing of commands |
+| `main.rs` | Server (one port: web page or WebSocket), pairing code, routing of commands, banner with QR code |
+| `web.rs` | Serves the embedded web app (`app/dist`) |
 | `system.rs` | Audio (master, per app, mic, devices), windows & focus, key combos |
 | `media.rs` | Now playing, position, album art, play/pause/skip (SMTC) |
 | `stats.rs` | CPU, RAM, processes, end process |

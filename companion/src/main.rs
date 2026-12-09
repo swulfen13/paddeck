@@ -14,6 +14,7 @@ mod protocol;
 mod spotify;
 mod stats;
 mod system;
+mod web;
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -119,7 +120,7 @@ async fn main() -> Result<()> {
         let (stream, addr) = listener.accept().await?;
         let shared = shared.clone();
         tokio::spawn(async move {
-            if let Err(e) = handle_client(stream, addr, shared).await {
+            if let Err(e) = route(stream, addr, shared).await {
                 println!("[{addr}] getrennt: {e}");
             }
         });
@@ -199,6 +200,35 @@ async fn scan_launcher(shared: Arc<Shared>) {
             }
         }
         tokio::time::sleep(Duration::from_secs(60)).await;
+    }
+}
+
+/// Ein Port für alles: WebSocket (die App) oder normale Seitenaufrufe (die Web-App).
+async fn route(stream: TcpStream, addr: SocketAddr, shared: Arc<Shared>) -> Result<()> {
+    // Kopf der Anfrage ansehen, ohne ihn zu verbrauchen – tungstenite liest ihn danach selbst
+    let mut buf = vec![0u8; 8192];
+    let req = tokio::time::timeout(HELLO_TIMEOUT, async {
+        loop {
+            let n = stream.peek(&mut buf).await?;
+            if n == 0 {
+                return Ok::<_, std::io::Error>(None);
+            }
+            if let Some(req) = web::parse_head(&buf[..n]) {
+                return Ok(Some(req));
+            }
+            if n == buf.len() {
+                return Ok(None); // Kopf zu groß
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .context("Anfrage unvollständig")??;
+
+    match req {
+        Some(req) if req.websocket => handle_client(stream, addr, shared).await,
+        Some(req) => Ok(web::serve(stream, req).await?),
+        None => Ok(()),
     }
 }
 
@@ -430,6 +460,31 @@ fn print_banner(shared: &Shared, port: u16) {
         println!("  IP:     {ip:<16} {name}{tag}");
     }
     println!();
+
+    // Link + QR-Code: auf dem iPad mit der Kamera scannen -> Safari öffnet PadDeck direkt
+    if let Some((ip, _, false)) = ips.first() {
+        let url = format!("http://{ip}:{port}/?code={}", shared.token);
+        println!("  Auf dem iPad in Safari öffnen (oder QR-Code mit der Kamera scannen):");
+        println!("  {url}");
+        println!();
+        if let Ok(code) = qrcode::QrCode::new(url.as_bytes()) {
+            use qrcode::render::unicode::Dense1x2;
+            let qr = code
+                .render::<Dense1x2>()
+                .dark_color(Dense1x2::Light)
+                .light_color(Dense1x2::Dark)
+                .quiet_zone(true)
+                .build();
+            for line in qr.lines() {
+                println!("  {line}");
+            }
+            println!();
+        }
+        println!(
+            "  Tipp: In Safari \"Teilen -> Zum Home-Bildschirm\" = PadDeck als App im Vollbild."
+        );
+        println!();
+    }
     println!("  Windows fragt evtl. nach der Firewall: 'Private Netzwerke' erlauben.");
     println!();
 }

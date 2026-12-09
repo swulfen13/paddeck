@@ -1,6 +1,6 @@
 [package]
 name = "paddeck-companion"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 description = "PadDeck Companion – control your Windows PC from an iPad"
 license = "MIT"
@@ -10,7 +10,9 @@ repository = "https://github.com/swulfen13/paddeck"
 anyhow = "1"
 base64 = "0.22"
 futures-util = "0.3"
+include_dir = "0.7.4"
 local-ip-address = "0.6"
+qrcode = { version = "0.15", default-features = false, features = ["std"] }
 rand = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

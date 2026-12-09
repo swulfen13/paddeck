@@ -1,6 +1,6 @@
 # PadDeck protocol
 
-The app and the companion talk JSON over a WebSocket (`ws://<pc-ip>:39871`, port configurable with the environment variable `PADDECK_PORT`).
+The app and the companion talk JSON over a WebSocket (`ws://<pc-ip>:39871`, port configurable with the environment variable `PADDECK_PORT`). On the same port, plain HTTP requests get the web app (`http://<pc-ip>:39871/?code=123456` – the `code` parameter pre-fills the pairing code).
 
 ## Connecting
 

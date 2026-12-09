@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="de">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PadDeck</title>
+<body style="font-family:system-ui;background:#0E0F12;color:#ECEDEF;display:grid;place-items:center;min-height:100vh;margin:0;padding:24px">
+<div style="max-width:520px">
+<h1 style="color:#B8F26B">PadDeck</h1>
+<p>Diese Companion wurde ohne Web-App gebaut.</p>
+<p>Lade die fertige <b>PadDeck-Companion.exe</b> von
+<a style="color:#B8F26B" href="https://github.com/swulfen13/paddeck/releases/latest">github.com/swulfen13/paddeck/releases</a>
+oder baue die Web-App vorher selbst:</p>
+<pre style="background:#17191E;padding:12px;border-radius:10px">cd app
+npm install
+npx expo export -p web
+cd ../companion
+cargo build --release</pre>
+</div>
+</body>
+</html>

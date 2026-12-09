@@ -33,5 +33,7 @@ To build it with the web app inside, run `npx expo export --platform web` in `..
 | `spotify.rs` | Spotify Web API (PKCE login, playlists, playback) |
 | `potato.rs` | Bridge to the Potato Clips soundboard |
 | `keys.rs` | Key combo parser |
+| `commands.rs` | English voice commands → PadDeck commands (patterns + fuzzy names, tested) |
+| `voice.rs` | Speech recognition (whisper.cpp), PC mic recording, Ctrl+Alt+V hotkey – only with `--features voice` |
 
 Protocol: [`docs/PROTOCOL.md`](../docs/PROTOCOL.md). Tests: `cargo test`.

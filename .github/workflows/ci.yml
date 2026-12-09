@@ -20,6 +20,25 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
 
+  companion-voice:
+    name: Companion + voice (Windows)
+    runs-on: windows-latest
+    env:
+      # whisper.cpp: CMake und LLVM sind auf den Windows-Runnern schon installiert
+      LIBCLANG_PATH: C:\Program Files\LLVM\bin
+      # nicht für die CPU des Build-Rechners optimieren (sonst läuft die EXE evtl. nicht überall)
+      GGML_NATIVE: 'OFF'
+    defaults:
+      run:
+        working-directory: companion
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - run: cargo clippy --all-targets --features voice -- -D warnings
+      - run: cargo test --features voice
+
   app:
     name: App (Expo)
     runs-on: ubuntu-latest

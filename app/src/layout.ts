@@ -30,7 +30,8 @@ export type WidgetType =
   | 'clock'
   | 'timer'
   | 'cpuMini'
-  | 'outputToggle';
+  | 'outputToggle'
+  | 'voice';
 
 /** Einstellungen eines Widgets (nur manche Typen nutzen sie). */
 export type WidgetConfig = {

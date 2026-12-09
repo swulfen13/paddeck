@@ -54,8 +54,29 @@ fn cmd_target(action: &str, target: &str) -> Value {
 
 // ───────────────────────── Text aufbereiten ─────────────────────────
 
-const WAKE_WORDS: &[&str] = &["hey deck", "ok deck", "okay deck", "pad deck", "paddeck", "deck", "hey"];
-const FILLER: &[&str] = &["please", "can you", "could you", "would you", "i want to", "i wanna", "just", "now"];
+const WAKE_WORDS: &[&str] = &[
+    "hey deck",
+    "hey dec",
+    "hey dick",
+    "hey tech",
+    "hey dek",
+    "ok deck",
+    "okay deck",
+    "pad deck",
+    "paddeck",
+    "deck",
+    "hey",
+];
+const FILLER: &[&str] = &[
+    "please",
+    "can you",
+    "could you",
+    "would you",
+    "i want to",
+    "i wanna",
+    "just",
+    "now",
+];
 
 fn number_word(w: &str) -> Option<u32> {
     Some(match w {
@@ -94,10 +115,19 @@ fn number_word(w: &str) -> Option<u32> {
 
 /// Kleinbuchstaben, Satzzeichen raus, "%" -> " percent", Weckwort und Füllwörter weg.
 pub fn normalize(text: &str) -> String {
-    let lower = text.to_lowercase().replace('%', " percent ").replace('’', "'");
+    let lower = text
+        .to_lowercase()
+        .replace('%', " percent ")
+        .replace('’', "'");
     let cleaned: String = lower
         .chars()
-        .map(|c| if c.is_alphanumeric() || c == ' ' || c == '\'' { c } else { ' ' })
+        .map(|c| {
+            if c.is_alphanumeric() || c == ' ' || c == '\'' {
+                c
+            } else {
+                ' '
+            }
+        })
         .collect();
     let mut s = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
     for w in WAKE_WORDS {
@@ -124,7 +154,7 @@ fn find_number(words: &[&str]) -> Option<u32> {
         }
         if let Some(n) = number_word(w) {
             let mut total = n;
-            if n >= 20 && n < 100 {
+            if (20..100).contains(&n) {
                 if let Some(next) = words.get(i + 1).and_then(|x| number_word(x)) {
                     if next < 10 {
                         total += next;
@@ -141,7 +171,12 @@ fn find_number(words: &[&str]) -> Option<u32> {
 fn simplify(s: &str) -> String {
     normalize_plain(s)
         .split_whitespace()
-        .map(|w| number_word(w).filter(|n| *n < 100).map(|n| n.to_string()).unwrap_or_else(|| w.to_string()))
+        .map(|w| {
+            number_word(w)
+                .filter(|n| *n < 100)
+                .map(|n| n.to_string())
+                .unwrap_or_else(|| w.to_string())
+        })
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -193,7 +228,17 @@ fn has_any(s: &str, words: &[&str]) -> bool {
 
 // ───────────────────────── Befehle erkennen ─────────────────────────
 
-const MASTER_WORDS: &[&str] = &["volume", "master", "everything", "all", "computer", "pc", "system", "sound", "it"];
+const MASTER_WORDS: &[&str] = &[
+    "volume",
+    "master",
+    "everything",
+    "all",
+    "computer",
+    "pc",
+    "system",
+    "sound",
+    "it",
+];
 const UP: &[&str] = &["up", "louder", "higher", "increase", "raise"];
 const DOWN: &[&str] = &["down", "quieter", "lower", "softer", "decrease", "reduce"];
 
@@ -224,20 +269,36 @@ pub fn interpret(text: &str, ctx: &Context) -> Option<Outcome> {
             !ctx.mic_muted.unwrap_or(false)
         };
         if ctx.mic_muted == Some(want_muted) {
-            return Outcome::none(if want_muted { "Mic is already muted" } else { "Mic is already on" });
+            return Outcome::none(if want_muted {
+                "Mic is already muted"
+            } else {
+                "Mic is already on"
+            });
         }
-        return Outcome::one(cmd("mic.toggleMute"), if want_muted { "Muted the mic" } else { "Mic is on" });
+        return Outcome::one(
+            cmd("mic.toggleMute"),
+            if want_muted {
+                "Muted the mic"
+            } else {
+                "Mic is on"
+            },
+        );
     }
 
     // Sperren / Bildschirm
     if first == "lock" {
         return Outcome::one(cmd("power.lock"), "Locked the PC");
     }
-    if has_any(&s, &["screen", "monitor", "display", "monitors", "screens"]) && has_any(&s, &["off", "sleep"]) {
+    if has_any(&s, &["screen", "monitor", "display", "monitors", "screens"])
+        && has_any(&s, &["off", "sleep"])
+    {
         return Outcome::one(cmd("power.monitorOff"), "Screen off");
     }
     if has_any(&s, &["screenshot", "snip"]) || s.contains("screen shot") {
-        return Outcome::one(json!({"type":"cmd","action":"keys.send","combo":"win+shift+s"}), "Screenshot");
+        return Outcome::one(
+            json!({"type":"cmd","action":"keys.send","combo":"win+shift+s"}),
+            "Screenshot",
+        );
     }
 
     // Virtuelle Desktops
@@ -255,20 +316,39 @@ pub fn interpret(text: &str, ctx: &Context) -> Option<Outcome> {
         } else {
             ("win+d", "Show desktop")
         };
-        return Outcome::one(json!({"type":"cmd","action":"keys.send","combo":combo}), say);
+        return Outcome::one(
+            json!({"type":"cmd","action":"keys.send","combo":combo}),
+            say,
+        );
     }
 
     // Soundboard
-    if has_any(&s, &["sound", "sounds", "soundboard"]) && !has_any(&s, &["volume", "louder", "quieter", "up", "down"]) {
+    if has_any(&s, &["sound", "sounds", "soundboard"])
+        && !has_any(&s, &["volume", "louder", "quieter", "up", "down"])
+    {
         if has_any(&s, &["stop", "silence"]) {
             return Outcome::one(cmd("soundboard.stop"), "Stopped all sounds");
         }
         if has_any(&s, &["random", "any"]) {
             return Outcome::one(cmd("soundboard.random"), "Random sound");
         }
-        let name = strip_words(&s, &["play", "the", "a", "sound", "sounds", "soundboard", "effect"]);
+        let name = strip_words(
+            &s,
+            &[
+                "play",
+                "the",
+                "a",
+                "sound",
+                "sounds",
+                "soundboard",
+                "effect",
+            ],
+        );
         return match best_match(&name, &ctx.sounds) {
-            Some((id, n)) => Outcome::one(cmd_target("soundboard.play", id), format!("Playing sound “{n}”")),
+            Some((id, n)) => Outcome::one(
+                cmd_target("soundboard.play", id),
+                format!("Playing sound “{n}”"),
+            ),
             None => Outcome::none(format!("No sound called “{name}”")),
         };
     }
@@ -284,15 +364,28 @@ pub fn interpret(text: &str, ctx: &Context) -> Option<Outcome> {
     {
         return Outcome::one(cmd("media.previous"), "Previous song");
     }
-    if matches!(s.as_str(), "pause" | "stop" | "stop music" | "stop the music" | "pause music" | "pause the music" | "pause it" | "shut up" | "be quiet")
-    {
+    if matches!(
+        s.as_str(),
+        "pause"
+            | "stop"
+            | "stop music"
+            | "stop the music"
+            | "pause music"
+            | "pause the music"
+            | "pause it"
+            | "shut up"
+            | "be quiet"
+    ) {
         return if ctx.playing == Some(false) {
             Outcome::none("Already paused")
         } else {
             Outcome::one(cmd("media.playPause"), "Paused")
         };
     }
-    if matches!(s.as_str(), "play" | "resume" | "continue" | "play music" | "play it" | "unpause" | "play the music") {
+    if matches!(
+        s.as_str(),
+        "play" | "resume" | "continue" | "play music" | "play it" | "unpause" | "play the music"
+    ) {
         return if ctx.playing == Some(true) {
             Outcome::none("Already playing")
         } else {
@@ -302,7 +395,10 @@ pub fn interpret(text: &str, ctx: &Context) -> Option<Outcome> {
 
     // Programme öffnen / wechseln
     if matches!(first, "open" | "launch" | "start" | "run") {
-        let name = strip_words(&words[1..].join(" "), &["the", "app", "program", "game", "my"]);
+        let name = strip_words(
+            &words[1..].join(" "),
+            &["the", "app", "program", "game", "my"],
+        );
         if let Some((id, n)) = best_match(&name, &ctx.windows) {
             return Outcome::one(cmd_target("window.focus", id), format!("Switched to {n}"));
         }
@@ -312,9 +408,16 @@ pub fn interpret(text: &str, ctx: &Context) -> Option<Outcome> {
         };
     }
     if matches!(first, "switch" | "focus" | "go" | "show" | "bring") {
-        let name = strip_words(&s, &["switch", "to", "focus", "on", "go", "show", "me", "bring", "up", "the", "app"]);
+        let name = strip_words(
+            &s,
+            &[
+                "switch", "to", "focus", "on", "go", "show", "me", "bring", "up", "the", "app",
+            ],
+        );
         return match best_match(&name, &ctx.windows) {
-            Some((id, n)) => Outcome::one(cmd_target("window.focus", id), format!("Switched to {n}")),
+            Some((id, n)) => {
+                Outcome::one(cmd_target("window.focus", id), format!("Switched to {n}"))
+            }
             None => match best_match(&name, &ctx.launcher) {
                 Some((id, n)) => Outcome::one(cmd_target("app.launch", id), format!("Opening {n}")),
                 None => Outcome::none(format!("“{name}” isn't open")),
@@ -327,14 +430,19 @@ pub fn interpret(text: &str, ctx: &Context) -> Option<Outcome> {
         let shuffle = first == "shuffle" || has_any(&s, &["shuffle", "shuffled", "random"]);
         let name = strip_words(
             &words[1..].join(" "),
-            &["my", "the", "playlist", "songs", "music", "on", "spotify", "shuffle", "shuffled", "random", "in", "mode"],
+            &[
+                "my", "the", "playlist", "songs", "music", "on", "spotify", "shuffle", "shuffled",
+                "random", "in", "mode",
+            ],
         );
         if ctx.playlists.is_empty() {
             return Outcome::none("Connect Spotify first to play playlists");
         }
         return match best_match(&name, &ctx.playlists) {
             Some((uri, n)) => Some(Outcome {
-                commands: vec![json!({"type":"cmd","action":"spotify.play","target":uri,"value": if shuffle {1.0} else {0.0}})],
+                commands: vec![
+                    json!({"type":"cmd","action":"spotify.play","target":uri,"value": if shuffle {1.0} else {0.0}}),
+                ],
                 say: format!("Playing “{n}”{}", if shuffle { " (shuffle)" } else { "" }),
             }),
             None => Outcome::none(format!("No playlist called “{name}”")),
@@ -353,7 +461,8 @@ fn volume(s: &str, words: &[&str], ctx: &Context) -> Option<Outcome> {
     let up = has_any(s, UP) || s.starts_with("turn up");
     let down = has_any(s, DOWN) || s.starts_with("turn down");
     let max = has_any(s, &["max", "maximum", "full"]);
-    let is_volume = mute || unmute || number.is_some() || up || down || max || has_any(s, &["volume"]);
+    let is_volume =
+        mute || unmute || number.is_some() || up || down || max || has_any(s, &["volume"]);
     if !is_volume {
         return None;
     }
@@ -362,8 +471,9 @@ fn volume(s: &str, words: &[&str], ctx: &Context) -> Option<Outcome> {
     let target_words = strip_words(
         s,
         &[
-            "mute", "unmute", "silence", "set", "turn", "make", "the", "volume", "to", "at", "percent", "a", "bit", "little",
-            "lot", "of", "for", "and", "please", "max", "maximum", "full", "level",
+            "mute", "unmute", "silence", "set", "turn", "make", "the", "volume", "to", "at",
+            "percent", "a", "bit", "little", "lot", "of", "for", "and", "please", "max", "maximum",
+            "full", "level",
         ],
     );
     let target_words = strip_words(&target_words, UP);
@@ -374,23 +484,35 @@ fn volume(s: &str, words: &[&str], ctx: &Context) -> Option<Outcome> {
         .collect::<Vec<_>>()
         .join(" ");
 
-    let apps: Vec<(String, String)> = ctx.audio_apps.iter().map(|a| (a.0.clone(), a.1.clone())).collect();
-    let (target_id, name, current, muted) = if target_words.is_empty() || MASTER_WORDS.contains(&target_words.as_str()) {
-        let (v, m) = ctx.master.unwrap_or((0.5, false));
-        ("master".to_string(), "Volume".to_string(), v, m)
-    } else {
-        match best_match(&target_words, &apps) {
-            Some((id, n)) => {
-                let a = ctx.audio_apps.iter().find(|a| &a.0 == id)?;
-                (id.clone(), n.clone(), a.2, a.3)
+    let apps: Vec<(String, String)> = ctx
+        .audio_apps
+        .iter()
+        .map(|a| (a.0.clone(), a.1.clone()))
+        .collect();
+    let (target_id, name, current, muted) =
+        if target_words.is_empty() || MASTER_WORDS.contains(&target_words.as_str()) {
+            let (v, m) = ctx.master.unwrap_or((0.5, false));
+            ("master".to_string(), "Volume".to_string(), v, m)
+        } else {
+            match best_match(&target_words, &apps) {
+                Some((id, n)) => {
+                    let a = ctx.audio_apps.iter().find(|a| &a.0 == id)?;
+                    (id.clone(), n.clone(), a.2, a.3)
+                }
+                None => {
+                    return Outcome::none(format!(
+                        "“{target_words}” isn't playing any sound right now"
+                    ))
+                }
             }
-            None => return Outcome::none(format!("“{target_words}” isn't playing any sound right now")),
-        }
-    };
+        };
 
     if mute || unmute {
         if muted == mute {
-            return Outcome::none(format!("{name} is already {}", if mute { "muted" } else { "on" }));
+            return Outcome::none(format!(
+                "{name} is already {}",
+                if mute { "muted" } else { "on" }
+            ));
         }
         return Outcome::one(
             cmd_target("audio.toggleMute", &target_id),
@@ -418,7 +540,8 @@ fn volume(s: &str, words: &[&str], ctx: &Context) -> Option<Outcome> {
     };
     // als f64 mit 2 Nachkommastellen, damit im JSON 0.55 statt 0.550000011920929 steht
     let value = (value as f64 * 100.0).round() / 100.0;
-    let mut commands = vec![json!({"type":"cmd","action":"audio.setVolume","target":target_id,"value":value})];
+    let mut commands =
+        vec![json!({"type":"cmd","action":"audio.setVolume","target":target_id,"value":value})];
     // Lauter machen hebt Stummschaltung auf
     if muted && value > 0.0 {
         commands.push(cmd_target("audio.toggleMute", &target_id));
@@ -464,13 +587,19 @@ mod tests {
                 ("l3".into(), "Visual Studio Code".into()),
                 ("l4".into(), "Rocket League".into()),
             ],
-            windows: vec![("brave".into(), "Brave".into()), ("discord".into(), "Discord".into())],
+            windows: vec![
+                ("brave".into(), "Brave".into()),
+                ("discord".into(), "Discord".into()),
+            ],
             playlists: vec![
                 ("spotify:playlist:a".into(), "Bike 2".into()),
                 ("spotify:playlist:b".into(), "Never Ending Story".into()),
                 ("spotify:playlist:c".into(), "Hausi Playlist".into()),
             ],
-            sounds: vec![("s1".into(), "goon".into()), ("s2".into(), "levi fireworks".into())],
+            sounds: vec![
+                ("s1".into(), "goon".into()),
+                ("s2".into(), "levi fireworks".into()),
+            ],
         }
     }
 
@@ -481,12 +610,17 @@ mod tests {
     }
 
     fn first(text: &str) -> Value {
-        interpret(text, &ctx()).and_then(|o| o.commands.into_iter().next()).unwrap_or(Value::Null)
+        interpret(text, &ctx())
+            .and_then(|o| o.commands.into_iter().next())
+            .unwrap_or(Value::Null)
     }
 
     #[test]
     fn normalizes() {
-        assert_eq!(normalize("Hey Deck, set the volume to 50%!"), "set the volume to 50 percent");
+        assert_eq!(
+            normalize("Hey Deck, set the volume to 50%!"),
+            "set the volume to 50 percent"
+        );
         assert_eq!(normalize("Deck: next song."), "next song");
         assert_eq!(normalize("Could you please pause"), "pause");
     }
@@ -504,15 +638,31 @@ mod tests {
     #[test]
     fn volume_master_and_apps() {
         let v = first("Set the volume to 50%");
-        assert_eq!((v["action"].as_str(), v["target"].as_str(), v["value"].as_f64()), (Some("audio.setVolume"), Some("master"), Some(0.5)));
+        assert_eq!(
+            (
+                v["action"].as_str(),
+                v["target"].as_str(),
+                v["value"].as_f64()
+            ),
+            (Some("audio.setVolume"), Some("master"), Some(0.5))
+        );
         let v = first("volume fifty five");
         assert_eq!(v["value"].as_f64(), Some(0.55));
         let v = first("Spotify to 30 percent");
-        assert_eq!((v["target"].as_str(), v["value"].as_f64()), (Some("spotify"), Some(0.3)));
+        assert_eq!(
+            (v["target"].as_str(), v["value"].as_f64()),
+            (Some("spotify"), Some(0.3))
+        );
         let v = first("Make Discord louder");
-        assert_eq!((v["target"].as_str(), v["value"].as_f64()), (Some("discord"), Some(0.6)));
+        assert_eq!(
+            (v["target"].as_str(), v["value"].as_f64()),
+            (Some("discord"), Some(0.6))
+        );
         let v = first("volume down a bit");
-        assert_eq!((v["target"].as_str(), v["value"].as_f64()), (Some("master"), Some(0.55)));
+        assert_eq!(
+            (v["target"].as_str(), v["value"].as_f64()),
+            (Some("master"), Some(0.55))
+        );
         let v = first("Turn it up");
         assert_eq!(v["value"].as_f64(), Some(0.7));
         assert_eq!(first("mute discord")["action"], "audio.toggleMute");
@@ -528,7 +678,10 @@ mod tests {
     #[test]
     fn mic_lock_screenshot_desktops() {
         assert_eq!(first("Mute my mic")["action"], "mic.toggleMute");
-        assert!(actions("unmute microphone").is_empty(), "Mikro ist schon an");
+        assert!(
+            actions("unmute microphone").is_empty(),
+            "Mikro ist schon an"
+        );
         assert_eq!(first("Lock the PC")["action"], "power.lock");
         assert_eq!(first("turn the screen off")["action"], "power.monitorOff");
         assert_eq!(first("Take a screenshot")["combo"], "win+shift+s");
@@ -538,19 +691,64 @@ mod tests {
     #[test]
     fn apps_playlists_sounds() {
         let v = first("Open Discord");
-        assert_eq!((v["action"].as_str(), v["target"].as_str()), (Some("window.focus"), Some("discord")), "läuft schon -> Fokus");
+        assert_eq!(
+            (v["action"].as_str(), v["target"].as_str()),
+            (Some("window.focus"), Some("discord")),
+            "läuft schon -> Fokus"
+        );
         let v = first("launch rocket league");
-        assert_eq!((v["action"].as_str(), v["target"].as_str()), (Some("app.launch"), Some("l4")));
+        assert_eq!(
+            (v["action"].as_str(), v["target"].as_str()),
+            (Some("app.launch"), Some("l4"))
+        );
         assert_eq!(first("open vs code")["target"], Value::Null, "zu weit weg");
         assert_eq!(first("open visual studio code")["target"], "l3");
         assert_eq!(first("switch to brave")["target"], "brave");
         let v = first("Play my bike two playlist");
-        assert_eq!((v["action"].as_str(), v["target"].as_str(), v["value"].as_f64()), (Some("spotify.play"), Some("spotify:playlist:a"), Some(0.0)));
+        assert_eq!(
+            (
+                v["action"].as_str(),
+                v["target"].as_str(),
+                v["value"].as_f64()
+            ),
+            (Some("spotify.play"), Some("spotify:playlist:a"), Some(0.0))
+        );
         let v = first("shuffle never ending story");
-        assert_eq!((v["target"].as_str(), v["value"].as_f64()), (Some("spotify:playlist:b"), Some(1.0)));
+        assert_eq!(
+            (v["target"].as_str(), v["value"].as_f64()),
+            (Some("spotify:playlist:b"), Some(1.0))
+        );
         assert_eq!(first("play sound goon")["target"], "s1");
         assert_eq!(first("stop all sounds")["action"], "soundboard.stop");
         assert!(interpret("what's the weather", &ctx()).is_none());
-        assert!(interpret("shutdown the computer", &ctx()).is_none(), "nie per Stimme");
+        assert!(
+            interpret("shutdown the computer", &ctx()).is_none(),
+            "nie per Stimme"
+        );
+    }
+
+    /// Alle Beispiele aus der README müssen etwas tun.
+    #[test]
+    fn readme_examples_work() {
+        for t in [
+            "next song",
+            "pause",
+            "volume up",
+            "volume 30",
+            "spotify to 50 percent",
+            "mute discord",
+            "mute my mic",
+            "open discord",
+            "switch to discord",
+            "play my bike two playlist",
+            "shuffle hausi",
+            "like this song",
+            "take a screenshot",
+            "lock the pc",
+            "next desktop",
+            "play sound goon",
+        ] {
+            assert!(!actions(t).is_empty(), "README-Beispiel tut nichts: {t}");
+        }
     }
 }

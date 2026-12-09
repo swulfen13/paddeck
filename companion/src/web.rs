@@ -15,6 +15,8 @@ pub struct Request {
     pub method: String,
     pub path: String,
     pub websocket: bool,
+    /// Host-Kopfzeile (klein geschrieben, ohne Port)
+    pub host: String,
     /// Länge des Kopfs in Bytes (bis einschließlich der Leerzeile)
     pub head_len: usize,
 }
@@ -27,16 +29,57 @@ pub fn parse_head(bytes: &[u8]) -> Option<Request> {
     let mut first = lines.next()?.split_whitespace();
     let method = first.next()?.to_string();
     let path = first.next()?.to_string();
-    let websocket = lines.any(|l| {
+    let mut websocket = false;
+    let mut host = String::new();
+    for l in lines {
         let l = l.to_ascii_lowercase();
-        l.starts_with("upgrade:") && l.contains("websocket")
-    });
+        if l.starts_with("upgrade:") && l.contains("websocket") {
+            websocket = true;
+        } else if let Some(h) = l.strip_prefix("host:") {
+            let h = h.trim();
+            // "[::1]:39871" -> "[::1]", "localhost:39871" -> "localhost"
+            host = match h.rfind(':') {
+                Some(i) if !h[i..].contains(']') => h[..i].to_string(),
+                _ => h.to_string(),
+            };
+        }
+    }
     Some(Request {
         method,
         path,
         websocket,
+        host,
         head_len: end,
     })
+}
+
+impl Request {
+    /// Nur vom PC selbst (localhost) – schützt auch gegen DNS-Rebinding fremder Webseiten.
+    pub fn is_local(&self, peer: std::net::IpAddr) -> bool {
+        peer.is_loopback() && matches!(self.host.as_str(), "localhost" | "127.0.0.1" | "[::1]")
+    }
+}
+
+/// Antwort mit selbst erzeugtem Inhalt (z. B. /local/info.json).
+pub async fn respond(
+    mut stream: TcpStream,
+    req: &Request,
+    status: &str,
+    ctype: &str,
+    body: &[u8],
+) -> std::io::Result<()> {
+    let mut head = vec![0u8; req.head_len];
+    stream.read_exact(&mut head).await?;
+    let header = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nCache-Control: no-store\r\n\
+         X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(header.as_bytes()).await?;
+    if req.method != "HEAD" {
+        stream.write_all(body).await?;
+    }
+    stream.shutdown().await
 }
 
 fn content_type(path: &str) -> &'static str {
@@ -117,6 +160,20 @@ pub async fn serve(mut stream: TcpStream, req: Request) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_only_with_local_host() {
+        let req =
+            parse_head(b"GET /local/info.json HTTP/1.1\r\nHost: localhost:39871\r\n\r\n").unwrap();
+        assert_eq!(req.host, "localhost");
+        assert!(req.is_local("127.0.0.1".parse().unwrap()));
+        assert!(!req.is_local("192.168.0.5".parse().unwrap()));
+        let evil = parse_head(b"GET /local/info.json HTTP/1.1\r\nHost: evil.example:39871\r\n\r\n")
+            .unwrap();
+        assert!(!evil.is_local("127.0.0.1".parse().unwrap()));
+        let v6 = parse_head(b"GET / HTTP/1.1\r\nHost: [::1]:39871\r\n\r\n").unwrap();
+        assert_eq!(v6.host, "[::1]");
+    }
 
     #[test]
     fn parses_requests() {

@@ -17,6 +17,7 @@ Build your own dashboard out of widgets – drag them around, resize them, put t
 | **Keys** | Buttons for any key combo (`ctrl+shift+m`, `win+shift+s`, `f13` …) or actions, e.g. Discord mute/deafen, screenshot, virtual desktops |
 | **System** | CPU history, RAM, task manager with "end process", virtual desktops, lock / screen off / sleep / restart / shut down |
 | **Soundboard** | Plays sounds from [Potato Clips](#optional-soundboard-via-potato-clips) (optional) |
+| **Voice** | Say commands in English – *"next song"*, *"spotify to 40"*, *"mute discord"*, *"open steam"* – recognized **locally** on your PC ([details](#voice-commands)) |
 | **Extras** | Clock, timer |
 
 Everything is a widget: tap **Bearbeiten** (edit), then move, resize, add, delete and configure widgets, and create, rename and reorder tabs. The layout is saved on the iPad.
@@ -60,6 +61,22 @@ Everything else (now playing, play/pause, like, lyrics) works **without** this s
 
 The soundboard widget controls [Potato Clips](https://github.com/swulfen13/potato-clips), a soundboard for Windows, through its built-in remote control. In Potato Clips, enable the remote control (*Fernbedienung*) in the settings. The companion finds it automatically.
 
+## Voice commands
+
+PadDeck understands short English commands. Speech recognition runs **completely on your PC** ([whisper.cpp](https://github.com/ggerganov/whisper.cpp), model `base.en`) – no cloud, no account. The model (~140 MB) is downloaded once, the first time you use it, into a `models` folder next to the EXE.
+
+Three ways to talk:
+
+- **Hotkey** – press **Ctrl+Alt+V** anywhere on the PC and speak into your PC mic.
+- **Voice widget on the iPad** – add the *Sprachbefehl* widget and tap it. On the iPad (plain `http://`) Safari doesn't allow the microphone, so the companion listens with the **PC mic** instead.
+- **PC dashboard** – open **http://localhost:39871/pc** on the PC: mic button (uses the browser mic), a text box to type commands, recent results, plus the QR code for the iPad.
+
+Examples: `next song` · `pause` · `play` · `volume up` · `volume 30` · `spotify to 50 percent` · `mute discord` · `mute my mic` · `open discord` · `switch to chrome` · `play my gaming playlist` · `shuffle chill` · `like this song` · `take a screenshot` · `lock the pc` · `next desktop` · `play sound airhorn` (soundboard).
+
+On purpose there is **no** shutdown, restart or "end process" by voice. Recognition is fixed patterns, not an AI agent, so a command only ever does what you'd expect. You can start sentences with "hey deck" but don't have to.
+
+To use another model, set `PADDECK_WHISPER_MODEL` (e.g. `small.en` = more accurate, slower; `tiny.en` = faster).
+
 ## Lyrics
 
 Lyrics come from [LRCLIB](https://lrclib.net), a free, community-run database of time-synced lyrics. The iPad loads them directly. Not every song is in there; songs with word-level timing light up word by word, others line by line. Use **– / +** in the widget if they run early or late.
@@ -94,6 +111,8 @@ iPad / any browser                         PadDeck Companion (Windows, Rust) –
 - The companion only answers clients that send the 6-digit code.
 - Traffic is **not encrypted** (plain WebSocket inside your local network). Only use PadDeck in networks you trust, and don't forward the port to the internet.
 - The companion can press keys, start programs and end processes on your PC – that's the point – so keep the code to yourself.
+- The PC dashboard (`/pc`) shows the code, so it only answers requests from the PC itself (`localhost`), never from the network.
+- Voice: audio is only recorded after you press the hotkey or button, processed in memory on your PC, and never stored or sent anywhere.
 
 ## Build from source
 
@@ -106,6 +125,8 @@ npx expo export --platform web     # -> app/dist, gets embedded into the compani
 # 2. Companion (needs Rust: https://rustup.rs)
 cd ../companion
 cargo run --release
+# with voice commands (also needs CMake and LLVM/Clang):
+cargo run --release --features voice
 ```
 
 ### Native app via Expo Go (for development)
@@ -141,5 +162,7 @@ PadDeck macht dein iPad zum Stream Deck für deinen Windows-PC – direkt im Bro
 3. PadDeck öffnet sich und ist verbunden. Fertig – kein App Store, kein Expo, kein Node nötig.
 
 Tipp: In Safari **Teilen → Zum Home-Bildschirm** – dann startet PadDeck wie eine App im Vollbild. Damit das Display an bleibt: *Einstellungen → Anzeige & Helligkeit → Automatische Sperre → Nie*.
+
+**Sprachbefehle (Englisch):** Am PC **Strg+Alt+V** drücken und z. B. *„next song“*, *„spotify to 40“* oder *„open discord“* sagen – oder auf dem iPad das Widget *Sprachbefehl* antippen (nimmt dann übers PC-Mikro auf). Die Erkennung läuft komplett lokal auf deinem PC; das Sprachmodell (~140 MB) lädt beim ersten Mal. Am PC gibt es dazu ein Dashboard: **http://localhost:39871/pc** (QR-Code fürs iPad, Mikro-Knopf, Befehle eintippen).
 
 Spotify-Playlists und Soundboard sind optional – Anleitung siehe oben ([Spotify](#optional-spotify-playlists), [Potato Clips](#optional-soundboard-via-potato-clips)).

@@ -77,6 +77,34 @@ export type SpotifyState = {
 
 export type LaunchItem = { id: string; name: string; folder: string };
 
+export type VoiceStatus =
+  | 'off'
+  | 'needsModel'
+  | 'downloading'
+  | 'loading'
+  | 'idle'
+  | 'listening'
+  | 'thinking'
+  | 'error';
+
+/** Sprachsteuerung in der Companion */
+export type VoiceState = {
+  /** false = Companion ohne Sprachsteuerung gebaut */
+  available: boolean;
+  status: VoiceStatus;
+  progress: number | null;
+  /** zuletzt erkannter Satz */
+  heard: string | null;
+  /** was daraufhin passiert ist */
+  say: string | null;
+  ok: boolean | null;
+  hotkey: string | null;
+  mic: string | null;
+  error: string | null;
+};
+
+export type ConnectedDevice = { addr: string; name: string };
+
 export type ServerMsg =
   | { type: 'welcome'; pc: string; version: string }
   | { type: 'error'; message: string }
@@ -87,7 +115,9 @@ export type ServerMsg =
   | { type: 'launcher'; items: LaunchItem[] }
   | ({ type: 'soundboard' } & SoundboardState)
   | { type: 'cover'; key: string; mime: string | null; data: string | null }
-  | ({ type: 'spotify' } & SpotifyState);
+  | ({ type: 'spotify' } & SpotifyState)
+  | ({ type: 'voice' } & VoiceState)
+  | { type: 'clients'; devices: ConnectedDevice[] };
 
 /** Ein Befehl ans Companion. `target` ist "master" oder eine App-ID wie "spotify". */
 export type Command =
@@ -107,6 +137,8 @@ export type Command =
   | { action: 'soundboard.play'; target: string }
   | { action: 'soundboard.stop' | 'soundboard.random' | 'soundboard.clip' | 'soundboard.voiceToggle' }
   | { action: 'app.launch'; target: string }
+  | { action: 'voice.listen' | 'voice.download' }
+  | { action: 'voice.text'; target: string }
   | { action: 'power.lock' | 'power.monitorOff' | 'power.sleep' | 'power.restart' | 'power.shutdown' };
 
 export type ClientMsg = { type: 'hello'; token: string; device?: string } | ({ type: 'cmd' } & Command);

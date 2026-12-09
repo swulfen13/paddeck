@@ -15,6 +15,7 @@ mod protocol;
 mod spotify;
 mod stats;
 mod system;
+mod voice;
 mod web;
 
 use std::collections::BTreeMap;
@@ -58,12 +59,92 @@ struct Shared {
     potato: Mutex<mpsc::Sender<potato::PotatoCmd>>,
     /// Befehle an die Spotify-Anbindung (Playlists).
     spotify: Mutex<mpsc::Sender<spotify::SpotifyCmd>>,
+    /// Befehle an die Sprachsteuerung.
+    voice: Mutex<mpsc::Sender<voice::VoiceCmd>>,
+    /// Verbundene Geräte (Adresse -> Name), fürs PC-Dashboard.
+    clients: Mutex<BTreeMap<String, String>>,
 }
 
 impl Shared {
     fn publish(&self, kind: &'static str, json: String) {
         self.latest.lock().unwrap().insert(kind, json.clone());
         let _ = self.updates.send(json); // Fehler = gerade niemand verbunden
+    }
+
+    fn publish_clients(&self) {
+        let list: Vec<serde_json::Value> = self
+            .clients
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(addr, name)| serde_json::json!({ "addr": addr, "name": name }))
+            .collect();
+        self.publish(
+            "clients",
+            serde_json::json!({ "type": "clients", "devices": list }).to_string(),
+        );
+    }
+
+    fn latest_json(&self, kind: &str) -> Option<serde_json::Value> {
+        let s = self.latest.lock().unwrap().get(kind).cloned()?;
+        serde_json::from_str(&s).ok()
+    }
+
+    /// Aktueller Stand für die Sprachbefehle (aus den zuletzt verschickten Nachrichten).
+    fn voice_context(&self) -> commands::Context {
+        use serde_json::Value;
+        let s = |v: &Value, k: &str| {
+            v.get(k)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        };
+        let pairs = |v: Option<Value>, list: &str, id: &str| -> Vec<(String, String)> {
+            v.and_then(|v| v.get(list).and_then(Value::as_array).cloned())
+                .unwrap_or_default()
+                .iter()
+                .map(|x| (s(x, id), s(x, "name")))
+                .collect()
+        };
+        let mut ctx = commands::Context::default();
+        if let Some(a) = self.latest_json("audio") {
+            ctx.master = a.get("master").filter(|m| !m.is_null()).map(|m| {
+                (
+                    m["volume"].as_f64().unwrap_or(0.0) as f32,
+                    m["muted"].as_bool().unwrap_or(false),
+                )
+            });
+            ctx.mic_muted = a
+                .get("mic")
+                .and_then(|m| m.get("muted"))
+                .and_then(Value::as_bool);
+            ctx.audio_apps = a
+                .get("apps")
+                .and_then(Value::as_array)
+                .map(|apps| {
+                    apps.iter()
+                        .map(|x| {
+                            (
+                                s(x, "id"),
+                                s(x, "name"),
+                                x["volume"].as_f64().unwrap_or(0.0) as f32,
+                                x["muted"].as_bool().unwrap_or(false),
+                            )
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+        }
+        ctx.playing = self.latest_json("state").and_then(|v| {
+            v.get("media")
+                .and_then(|m| m.get("playing"))
+                .and_then(Value::as_bool)
+        });
+        ctx.launcher = pairs(self.latest_json("launcher"), "items", "id");
+        ctx.windows = pairs(self.latest_json("windows"), "apps", "id");
+        ctx.playlists = pairs(self.latest_json("spotify"), "playlists", "uri");
+        ctx.sounds = pairs(self.latest_json("soundboard"), "sounds", "id");
+        ctx
     }
 }
 
@@ -84,6 +165,7 @@ async fn main() -> Result<()> {
     let (stats_placeholder, _) = mpsc::channel();
     let (potato_placeholder, _) = mpsc::channel();
     let (spotify_placeholder, _) = mpsc::channel();
+    let (voice_placeholder, _) = mpsc::channel();
     let shared = Arc::new(Shared {
         token,
         pc_name,
@@ -95,6 +177,8 @@ async fn main() -> Result<()> {
         catalog: Mutex::new(launcher::Catalog::default()),
         potato: Mutex::new(potato_placeholder),
         spotify: Mutex::new(spotify_placeholder),
+        voice: Mutex::new(voice_placeholder),
+        clients: Mutex::new(BTreeMap::new()),
     });
     let for_thread = shared.clone();
     let system_tx = system::spawn(move |kind, json| for_thread.publish(kind, json));
@@ -108,6 +192,19 @@ async fn main() -> Result<()> {
     let for_spotify = shared.clone();
     let spotify_tx = spotify::spawn(move |kind, json| for_spotify.publish(kind, json));
     *shared.spotify.lock().unwrap() = spotify_tx;
+    let rt = tokio::runtime::Handle::current();
+    let (for_voice, ctx_voice, exec_voice) = (shared.clone(), shared.clone(), shared.clone());
+    let voice_tx = voice::spawn(voice::Hooks {
+        publish: Box::new(move |kind, json| for_voice.publish(kind, json)),
+        context: Box::new(move || ctx_voice.voice_context()),
+        execute: Box::new(move |cmd| {
+            let text = cmd.to_string();
+            let shared = exec_voice.clone();
+            rt.block_on(async move { handle_text(&text, &shared).await });
+        }),
+    });
+    *shared.voice.lock().unwrap() = voice_tx;
+    shared.publish_clients();
 
     let listener = TcpListener::bind(("0.0.0.0", port))
         .await
@@ -228,6 +325,48 @@ async fn route(stream: TcpStream, addr: SocketAddr, shared: Arc<Shared>) -> Resu
 
     match req {
         Some(req) if req.websocket => handle_client(stream, addr, shared).await,
+        Some(req) if req.path.starts_with("/local/") => {
+            let port = stream
+                .local_addr()
+                .map(|a| a.port())
+                .unwrap_or(DEFAULT_PORT);
+            if !req.is_local(addr.ip()) {
+                return Ok(web::respond(
+                    stream,
+                    &req,
+                    "403 Forbidden",
+                    "text/plain",
+                    b"Nur am PC selbst",
+                )
+                .await?);
+            }
+            let path = req.path.split('?').next().unwrap_or_default().to_string();
+            match path.as_str() {
+                "/local/info.json" => {
+                    let body = local_info(&shared, port).to_string();
+                    Ok(
+                        web::respond(stream, &req, "200 OK", "application/json", body.as_bytes())
+                            .await?,
+                    )
+                }
+                "/local/qr.svg" => {
+                    let svg = pair_url(&shared, port)
+                        .and_then(|url| qrcode::QrCode::new(url.as_bytes()).ok())
+                        .map(|code| {
+                            code.render::<qrcode::render::svg::Color>()
+                                .min_dimensions(240, 240)
+                                .quiet_zone(true)
+                                .build()
+                        })
+                        .unwrap_or_default();
+                    Ok(
+                        web::respond(stream, &req, "200 OK", "image/svg+xml", svg.as_bytes())
+                            .await?,
+                    )
+                }
+                _ => Ok(web::respond(stream, &req, "404 Not Found", "text/plain", b"").await?),
+            }
+        }
         Some(req) => Ok(web::serve(stream, req).await?),
         None => Ok(()),
     }
@@ -259,7 +398,23 @@ async fn handle_client(stream: TcpStream, addr: SocketAddr, shared: Arc<Shared>)
         _ => anyhow::bail!("unerwartete erste Nachricht"),
     };
     println!("[{addr}] verbunden: {device}");
+    shared
+        .clients
+        .lock()
+        .unwrap()
+        .insert(addr.to_string(), device.clone());
+    shared.publish_clients();
+    let result = client_loop(&mut tx, &mut rx, &shared).await;
+    shared.clients.lock().unwrap().remove(&addr.to_string());
+    shared.publish_clients();
+    println!("[{addr}] {device} hat getrennt");
+    result
+}
 
+type WsTx = futures_util::stream::SplitSink<tokio_tungstenite::WebSocketStream<TcpStream>, Message>;
+type WsRx = futures_util::stream::SplitStream<tokio_tungstenite::WebSocketStream<TcpStream>>;
+
+async fn client_loop(tx: &mut WsTx, rx: &mut WsRx, shared: &Arc<Shared>) -> Result<()> {
     let welcome = ServerMsg::Welcome {
         pc: &shared.pc_name,
         version: env!("CARGO_PKG_VERSION"),
@@ -275,9 +430,18 @@ async fn handle_client(stream: TcpStream, addr: SocketAddr, shared: Arc<Shared>)
     loop {
         tokio::select! {
             incoming = rx.next() => match incoming {
-                Some(Ok(Message::Text(text))) => handle_text(&text, &shared).await,
+                Some(Ok(Message::Text(text))) => handle_text(&text, shared).await,
+                Some(Ok(Message::Binary(bytes))) => {
+                    // Sprachaufnahme vom Gerät: 16 kHz, mono, i16 little endian
+                    let pcm: Vec<i16> = bytes
+                        .chunks_exact(2)
+                        .take(voice::MAX_CLIENT_SAMPLES)
+                        .map(|b| i16::from_le_bytes([b[0], b[1]]))
+                        .collect();
+                    let _ = shared.voice.lock().unwrap().send(voice::VoiceCmd::Audio(pcm));
+                }
                 Some(Ok(Message::Close(_))) | None => break,
-                Some(Ok(_)) => {} // Ping/Pong/Binär ignorieren
+                Some(Ok(_)) => {} // Ping/Pong ignorieren
                 Some(Err(e)) => return Err(e.into()),
             },
             update = updates.recv() => match update {
@@ -293,7 +457,6 @@ async fn handle_client(stream: TcpStream, addr: SocketAddr, shared: Arc<Shared>)
             },
         }
     }
-    println!("[{addr}] {device} hat getrennt");
     Ok(())
 }
 
@@ -328,6 +491,43 @@ async fn handle_text(text: &str, shared: &Shared) {
         println!("Befehl: {action}");
         let _ = shared.potato.lock().unwrap().send(cmd);
         return;
+    }
+
+    match action.as_str() {
+        "voice.listen" | "voice.download" => {
+            let cmd = if action == "voice.listen" {
+                voice::VoiceCmd::Listen
+            } else {
+                voice::VoiceCmd::Download
+            };
+            let _ = shared.voice.lock().unwrap().send(cmd);
+            return;
+        }
+        "voice.text" => {
+            // getippter Befehl (z. B. aus dem PC-Dashboard) – praktisch zum Testen
+            if let Some(t) = target.clone() {
+                let ctx = shared.voice_context();
+                let out = commands::interpret(&t, &ctx);
+                let (ok, say) = match &out {
+                    Some(o) => (!o.commands.is_empty(), o.say.clone()),
+                    None => (false, "Sorry, I didn't get that".to_string()),
+                };
+                if let Some(o) = out {
+                    for c in o.commands {
+                        Box::pin(handle_text(&c.to_string(), shared)).await;
+                    }
+                }
+                let mut st = shared
+                    .latest_json("voice")
+                    .unwrap_or_else(|| serde_json::json!({"type": "voice"}));
+                st["heard"] = t.into();
+                st["say"] = say.into();
+                st["ok"] = ok.into();
+                shared.publish("voice", st.to_string());
+            }
+            return;
+        }
+        _ => {}
     }
 
     if let Some(p) = launcher::Power::parse(&action) {
@@ -405,6 +605,31 @@ fn token_path() -> PathBuf {
 }
 
 /// Alle IPv4-Adressen; virtuelle Adapter (Hyper-V, VirtualBox, VPN) markiert.
+/// Link zum Koppeln fürs iPad (erste echte Netzwerk-IP)
+fn pair_url(shared: &Shared, port: u16) -> Option<String> {
+    local_ips()
+        .into_iter()
+        .find(|(_, _, virtual_)| !virtual_)
+        .map(|(ip, _, _)| format!("http://{ip}:{port}/?code={}", shared.token))
+}
+
+/// Für das PC-Dashboard (nur über localhost abrufbar)
+fn local_info(shared: &Shared, port: u16) -> serde_json::Value {
+    let ips: Vec<serde_json::Value> = local_ips()
+        .into_iter()
+        .map(|(ip, name, virtual_)| serde_json::json!({ "ip": ip, "name": name, "virtual": virtual_ }))
+        .collect();
+    serde_json::json!({
+        "code": shared.token,
+        "pc": shared.pc_name,
+        "port": port,
+        "version": env!("CARGO_PKG_VERSION"),
+        "url": pair_url(shared, port),
+        "ips": ips,
+        "hotkey": voice::HOTKEY_LABEL,
+    })
+}
+
 fn local_ips() -> Vec<(String, String, bool)> {
     let mut out = Vec::new();
     if let Ok(list) = local_ip_address::list_afinet_netifas() {
@@ -486,6 +711,12 @@ fn print_banner(shared: &Shared, port: u16) {
         );
         println!();
     }
+    println!("  PC-Dashboard (Sprachbefehle, QR-Code): http://localhost:{port}/pc");
+    println!(
+        "  Sprachbefehl überall am PC: {} (Englisch, z. B. \"next song\")",
+        voice::HOTKEY_LABEL
+    );
+    println!();
     println!("  Windows fragt evtl. nach der Firewall: 'Private Netzwerke' erlauben.");
     println!();
 }

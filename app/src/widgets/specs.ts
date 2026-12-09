@@ -18,6 +18,13 @@ export type WidgetSpec = {
 };
 
 export const SPECS: Record<WidgetType, WidgetSpec> = {
+  voice: {
+    name: 'Sprachbefehl',
+    description: 'Befehl sagen, z. B. „next song“ oder „Spotify to 50“',
+    icon: 'mic-circle',
+    size: [2, 2],
+    min: [1, 1],
+  },
   key: {
     name: 'Taste',
     description: 'Tastenkombi oder Aktion auf Knopfdruck',
@@ -213,6 +220,7 @@ export const SPECS: Record<WidgetType, WidgetSpec> = {
 
 export const WIDGET_ORDER: WidgetType[] = [
   'key',
+  'voice',
   'appButton',
   'playlists',
   'playlist',

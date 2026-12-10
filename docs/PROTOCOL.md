@@ -21,7 +21,7 @@ The app and the companion talk JSON over a WebSocket (`ws://<pc-ip>:39871`, port
 | `soundboard` | on change | `available`, `hint`, `sounds` `[{id, name, color, folder, fav, playing}]`, `voice`, `recording` |
 | `spotify` | on change | `status` (`setup`/`login`/`ready`/`error`), `message`, `clientId`, `authUrl`, `playlists` `[{uri, name, image, tracks, owner}]` |
 
-| `voice` | on change | `available` (false = built without voice), `status` (`off`/`needsModel`/`downloading`/`loading`/`idle`/`listening`/`thinking`/`error`), `progress` 0–1, `heard`, `say`, `ok`, `hotkey`, `mic`, `error` |
+| `voice` | on change | `available` (false = built without voice), `status` (`off`/`needsModel`/`downloading`/`loading`/`idle`/`listening`/`thinking`/`error`), `progress` 0–1, `heard`, `say`, `ok`, `hotkey`, `mic`, `error`, `assistant` (Ollama model name when the local assistant is ready, else null), `assistantHint` (e.g. `ollama pull qwen3.5:4b` when Ollama runs but the model is missing) |
 | `clients` | on connect/disconnect | `devices` `[{addr, name}]` |
 
 Volumes and peaks are `0.0`–`1.0`.
@@ -51,7 +51,7 @@ Every command is `{"type":"cmd","action":"…", …}`.
 | `voice.listen` | – record with the **PC** microphone until a short silence (again while recording = stop) |
 | `voice.hold` / `voice.release` | – push-to-talk with the PC mic: record from `hold` until `release`. A release within 350 ms counts as a tap and falls back to `voice.listen` behaviour |
 | `voice.download` | – download/load the speech model now |
-| `voice.text` | `target` = English command as text (skips speech recognition) |
+| `voice.text` | `target` = English command or question as text (skips speech recognition; falls back to the local assistant if no fixed command matches) |
 
 **Voice from the device:** a **binary** WebSocket message is treated as a voice recording: 16 kHz, mono, signed 16-bit little-endian PCM, max 15 s. The answer comes as a `voice` message.
 

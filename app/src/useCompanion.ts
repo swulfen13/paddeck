@@ -133,6 +133,8 @@ export function useCompanion(settings: ConnectionSettings, device = 'iPad') {
             hotkey: msg.hotkey ?? null,
             mic: msg.mic ?? null,
             error: msg.error ?? null,
+            assistant: msg.assistant ?? null,
+            assistantHint: msg.assistantHint ?? null,
           };
           setState((s) => ({ ...s, voice: v }));
         } else if (msg.type === 'clients') {

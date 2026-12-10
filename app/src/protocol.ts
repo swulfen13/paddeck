@@ -101,6 +101,10 @@ export type VoiceState = {
   hotkey: string | null;
   mic: string | null;
   error: string | null;
+  /** Modell des lokalen Assistenten (Ollama), wenn er bereit ist */
+  assistant?: string | null;
+  /** Ollama läuft, Modell fehlt: dieser Befehl lädt es */
+  assistantHint?: string | null;
 };
 
 export type ConnectedDevice = { addr: string; name: string };

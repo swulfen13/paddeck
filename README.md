@@ -75,7 +75,19 @@ Examples: `next song` · `pause` · `play` · `volume up` · `volume 30` · `spo
 
 On purpose there is **no** shutdown, restart or "end process" by voice. Recognition is fixed patterns, not an AI agent, so a command only ever does what you'd expect. You can start sentences with "hey deck" but don't have to.
 
-To use another model, set `PADDECK_WHISPER_MODEL` (e.g. `small.en` = more accurate, slower; `tiny.en` = faster).
+### Local assistant (optional)
+
+With [Ollama](https://ollama.com) installed, PadDeck also understands free sentences and questions, still completely local:
+
+```
+ollama pull qwen3.5:4b
+```
+
+Then things like *"make discord a bit quieter and play something chill"*, *"it's way too loud"*, *"put my chill playlist on shuffle and like this song"* or *"what song is this?"* work. The fixed commands above stay the fast path; only when none of them matches does PadDeck ask the model. The model can only pick from PadDeck's own actions (volume, mute, media, apps, playlists, sounds, screenshot, lock, desktops) – every action goes through the same command parser, so it can't shut down the PC or close programs either. The PC dashboard shows whether the assistant is ready.
+
+Other model: `PADDECK_ASSISTANT_MODEL` (e.g. `qwen3.5:9b`), other Ollama address: `PADDECK_OLLAMA_URL`.
+
+To use another speech model, set `PADDECK_WHISPER_MODEL` (e.g. `small.en` = more accurate, slower; `tiny.en` = faster).
 
 ## Lyrics
 
@@ -163,6 +175,6 @@ PadDeck macht dein iPad zum Stream Deck für deinen Windows-PC – direkt im Bro
 
 Tipp: In Safari **Teilen → Zum Home-Bildschirm** – dann startet PadDeck wie eine App im Vollbild. Damit das Display an bleibt: *Einstellungen → Anzeige & Helligkeit → Automatische Sperre → Nie*.
 
-**Sprachbefehle (Englisch):** Am PC **Strg+Alt+V** gedrückt halten, sprechen, loslassen (Push-to-Talk) – z. B. *„next song“*, *„spotify to 40“* oder *„open discord“* sagen – oder auf dem iPad die Leiste *Sprachbefehl* halten (nimmt dann übers PC-Mikro auf). Kurz tippen statt halten = freihändig, hört auf, wenn du still bist. Die Erkennung läuft komplett lokal auf deinem PC; das Sprachmodell (~140 MB) lädt beim ersten Mal. Am PC gibt es dazu ein Dashboard: **http://localhost:39871/pc** (QR-Code fürs iPad, Mikro-Knopf, Befehle eintippen).
+**Sprachbefehle (Englisch):** Am PC **Strg+Alt+V** gedrückt halten, sprechen, loslassen (Push-to-Talk) – z. B. *„next song“*, *„spotify to 40“* oder *„open discord“* sagen – oder auf dem iPad die Leiste *Sprachbefehl* halten (nimmt dann übers PC-Mikro auf). Kurz tippen statt halten = freihändig, hört auf, wenn du still bist. Die Erkennung läuft komplett lokal auf deinem PC; das Sprachmodell (~140 MB) lädt beim ersten Mal. Mit [Ollama](https://ollama.com) und `ollama pull qwen3.5:4b` versteht PadDeck zusätzlich freie Sätze und Fragen (*„make discord quieter and play something chill“*) – ebenfalls lokal. Am PC gibt es dazu ein Dashboard: **http://localhost:39871/pc** (QR-Code fürs iPad, Mikro-Knopf, Befehle eintippen).
 
 Spotify-Playlists und Soundboard sind optional – Anleitung siehe oben ([Spotify](#optional-spotify-playlists), [Potato Clips](#optional-soundboard-via-potato-clips)).

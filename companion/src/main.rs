@@ -6,6 +6,7 @@
 
 #![cfg_attr(not(windows), allow(dead_code))]
 
+mod assistant;
 mod commands;
 mod keys;
 mod launcher;
@@ -144,6 +145,48 @@ impl Shared {
         ctx.windows = pairs(self.latest_json("windows"), "apps", "id");
         ctx.playlists = pairs(self.latest_json("spotify"), "playlists", "uri");
         ctx.sounds = pairs(self.latest_json("soundboard"), "sounds", "id");
+        // Freitext für den Assistenten
+        let mut info = Vec::new();
+        if let Some(m) = self
+            .latest_json("state")
+            .map(|v| v["media"].clone())
+            .filter(|m| m.is_object())
+        {
+            info.push(format!(
+                "Now playing: {} by {} in {} ({}).",
+                s(&m, "title"),
+                s(&m, "artist"),
+                s(&m, "app"),
+                if m["playing"].as_bool() == Some(true) {
+                    "playing"
+                } else {
+                    "paused"
+                }
+            ));
+        } else {
+            info.push("Nothing is playing.".into());
+        }
+        if let Some(st) = self.latest_json("stats") {
+            let gb = |k: &str| st[k].as_f64().unwrap_or(0.0) / 1e9;
+            info.push(format!(
+                "CPU {:.0}% ({} cores), RAM {:.1} of {:.0} GB used.",
+                st["cpu"].as_f64().unwrap_or(0.0),
+                st["cores"].as_u64().unwrap_or(0),
+                gb("memUsed"),
+                gb("memTotal")
+            ));
+        }
+        if let Some(w) = self.latest_json("windows") {
+            let focused = w["focused"].as_str().unwrap_or_default();
+            if let Some(app) = w["apps"]
+                .as_array()
+                .and_then(|a| a.iter().find(|x| x["id"] == focused))
+            {
+                info.push(format!("Active window: {}.", s(app, "name")));
+            }
+        }
+        info.push(format!("PC name: {}.", self.pc_name));
+        ctx.info = info.join(" ");
         ctx
     }
 }
@@ -204,6 +247,27 @@ async fn main() -> Result<()> {
         }),
     });
     *shared.voice.lock().unwrap() = voice_tx;
+    {
+        // Assistent-Status (Ollama an/aus) regelmäßig fürs Dashboard aktualisieren
+        let shared = shared.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                let Ok((model, hint)) = tokio::task::spawn_blocking(voice::assistant_state).await
+                else {
+                    continue;
+                };
+                if let Some(mut st) = shared.latest_json("voice") {
+                    let (m, h) = (serde_json::json!(model), serde_json::json!(hint));
+                    if st["assistant"] != m || st["assistantHint"] != h {
+                        st["assistant"] = m;
+                        st["assistantHint"] = h;
+                        shared.publish("voice", st.to_string());
+                    }
+                }
+            }
+        });
+    }
     shared.publish_clients();
 
     let listener = TcpListener::bind(("0.0.0.0", port))
@@ -511,22 +575,33 @@ async fn handle_text(text: &str, shared: &Shared) {
             return;
         }
         "voice.text" => {
-            // getippter Befehl (z. B. aus dem PC-Dashboard) – praktisch zum Testen
+            // getippter Befehl oder Frage (z. B. aus dem PC-Dashboard)
             if let Some(t) = target.clone() {
                 let ctx = shared.voice_context();
-                let out = commands::interpret(&t, &ctx);
-                let (ok, say) = match &out {
-                    Some(o) => (!o.commands.is_empty(), o.say.clone()),
-                    None => (false, "Sorry, I didn't get that".to_string()),
-                };
-                if let Some(o) = out {
-                    for c in o.commands {
-                        Box::pin(handle_text(&c.to_string(), shared)).await;
-                    }
+                let q = t.clone();
+                let thinking = shared
+                    .latest_json("voice")
+                    .filter(|st| st["status"] == "idle")
+                    .map(|mut st| {
+                        st["status"] = "thinking".into();
+                        st
+                    });
+                if let Some(st) = &thinking {
+                    shared.publish("voice", st.to_string());
+                }
+                let (cmds, say, ok) =
+                    tokio::task::spawn_blocking(move || assistant::respond(&q, &ctx))
+                        .await
+                        .unwrap_or_else(|_| (vec![], "Error".into(), false));
+                for c in cmds {
+                    Box::pin(handle_text(&c.to_string(), shared)).await;
                 }
                 let mut st = shared
                     .latest_json("voice")
                     .unwrap_or_else(|| serde_json::json!({"type": "voice"}));
+                if thinking.is_some() {
+                    st["status"] = "idle".into();
+                }
                 st["heard"] = t.into();
                 st["say"] = say.into();
                 st["ok"] = ok.into();

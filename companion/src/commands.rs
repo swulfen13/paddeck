@@ -20,6 +20,8 @@ pub struct Context {
     /// URI, Name
     pub playlists: Vec<(String, String)>,
     pub sounds: Vec<(String, String)>,
+    /// Freitext für den Assistenten (was läuft, CPU, RAM …)
+    pub info: String,
 }
 
 /// Ergebnis: Befehle (wie vom iPad) und ein kurzer Satz, was passiert.
@@ -601,6 +603,7 @@ mod tests {
                 ("s1".into(), "goon".into()),
                 ("s2".into(), "levi fireworks".into()),
             ],
+            info: String::new(),
         }
     }
 

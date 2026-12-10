@@ -113,6 +113,11 @@ pub struct VoiceState {
     /// Name des PC-Mikros
     pub mic: Option<String>,
     pub error: Option<String>,
+    /// Modell des lokalen Assistenten (Ollama), wenn er bereit ist
+    pub assistant: Option<String>,
+    /// Ollama läuft, Modell fehlt: dieser Befehl lädt es
+    #[serde(rename = "assistantHint")]
+    pub assistant_hint: Option<String>,
 }
 
 /// Verbindung zum Rest der Companion.
@@ -135,14 +140,19 @@ impl Hooks {
 /// Erkannten Text auswerten und ausführen. Gibt (ok, Antwortsatz) zurück.
 pub fn act(text: &str, hooks: &Hooks) -> (bool, String) {
     let ctx = (hooks.context)();
-    match crate::commands::interpret(text, &ctx) {
-        Some(out) => {
-            for c in &out.commands {
-                (hooks.execute)(c);
-            }
-            (!out.commands.is_empty(), out.say)
-        }
-        None => (false, "Sorry, I didn't get that".into()),
+    let (commands, say, ok) = crate::assistant::respond(text, &ctx);
+    for c in &commands {
+        (hooks.execute)(c);
+    }
+    (ok, say)
+}
+
+/// Für die Anzeige: Modellname, wenn der Assistent bereit ist, sonst ein Hinweis.
+pub fn assistant_state() -> (Option<String>, Option<String>) {
+    match crate::assistant::status() {
+        crate::assistant::Status::Ready(m) => (Some(m), None),
+        crate::assistant::Status::NoModel(m) => (None, Some(format!("ollama pull {m}"))),
+        crate::assistant::Status::NoOllama => (None, None),
     }
 }
 
@@ -150,10 +160,13 @@ pub fn act(text: &str, hooks: &Hooks) -> (bool, String) {
 pub fn spawn(hooks: Hooks) -> Sender<VoiceCmd> {
     let (tx, rx) = std::sync::mpsc::channel::<VoiceCmd>();
     std::thread::spawn(move || {
+        let (assistant, assistant_hint) = assistant_state();
         hooks.send(&VoiceState {
             kind: "voice",
             available: false,
             status: "off",
+            assistant,
+            assistant_hint,
             ..Default::default()
         });
         while rx.recv().is_ok() {
@@ -211,6 +224,7 @@ mod engine {
     impl Engine {
         fn set(&mut self, f: impl FnOnce(&mut VoiceState)) {
             f(&mut self.state);
+            (self.state.assistant, self.state.assistant_hint) = assistant_state();
             self.hooks.send(&self.state);
         }
 
@@ -406,7 +420,7 @@ mod engine {
         std::thread::Builder::new()
             .name("paddeck-voice".into())
             .spawn(move || {
-                let e = Engine {
+                let mut e = Engine {
                     hooks,
                     state: VoiceState {
                         kind: "voice",
@@ -418,7 +432,7 @@ mod engine {
                     },
                     ctx: None,
                 };
-                e.hooks.send(&e.state);
+                e.set(|_| {});
                 run(e, rx);
             })
             .expect("Voice-Thread konnte nicht starten");

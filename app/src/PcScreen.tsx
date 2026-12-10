@@ -2,6 +2,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
+import { VoiceState } from './protocol';
 import { ConnectionSettings } from './settings';
 import { colors, radius } from './theme';
 import { pressedStyle } from './ui';
@@ -61,6 +62,31 @@ export function PcScreen() {
   if (!info) return <ActivityIndicator color={colors.accent} style={{ flex: 1 }} />;
   const settings: ConnectionSettings = { host: window.location.hostname, port: info.port, token: info.code };
   return <Dashboard info={info} settings={settings} />;
+}
+
+/** Status des lokalen Assistenten (Ollama) */
+function AssistantLine({ voice }: { voice: VoiceState }) {
+  if (voice.assistant) {
+    return (
+      <Text style={styles.small}>
+        <Text style={{ color: colors.accent }}>●</Text> Assistent bereit ({voice.assistant}) – versteht auch freie Sätze
+        und Fragen
+      </Text>
+    );
+  }
+  if (voice.assistantHint) {
+    return (
+      <Text style={styles.small}>
+        Assistent: Modell fehlt – im Terminal ausführen: <Text style={styles.kbd}>{voice.assistantHint}</Text>
+      </Text>
+    );
+  }
+  return (
+    <Text style={styles.small}>
+      Assistent aus – für freie Sätze Ollama installieren (ollama.com), dann{' '}
+      <Text style={styles.kbd}>ollama pull qwen3.5:4b</Text>
+    </Text>
+  );
 }
 
 type HistoryItem = { heard: string; say: string; ok: boolean; at: number };
@@ -207,6 +233,7 @@ function Dashboard({ info, settings }: { info: LocalInfo; settings: ConnectionSe
                     geht auch die <Text style={styles.kbd}>Leertaste</Text>.
                   </Text>
                   {voice.mic ? <Text style={styles.small}>Mikrofon: {voice.mic}</Text> : null}
+                  <AssistantLine voice={voice} />
                   {v.micError ? <Text style={[styles.small, { color: colors.warn }]}>{v.micError}</Text> : null}
                 </View>
               </View>
@@ -216,7 +243,11 @@ function Dashboard({ info, settings }: { info: LocalInfo; settings: ConnectionSe
                   value={typed}
                   onChangeText={setTyped}
                   onSubmitEditing={runTyped}
-                  placeholder="…oder Befehl eintippen, z. B. „spotify to 40“"
+                  placeholder={
+                    voice.assistant
+                      ? '…oder frei fragen, z. B. „make discord quieter and play something chill“'
+                      : '…oder Befehl eintippen, z. B. „spotify to 40“'
+                  }
                   placeholderTextColor={colors.textMute}
                   style={styles.input}
                   accessibilityLabel="Befehl eintippen"
@@ -239,7 +270,7 @@ function Dashboard({ info, settings }: { info: LocalInfo; settings: ConnectionSe
               </View>
 
               {history.length ? (
-                <View style={{ gap: 6 }}>
+                <View style={{ gap: 10 }}>
                   <Text style={styles.small}>Zuletzt</Text>
                   {history.map((h) => (
                     <View key={h.at} style={styles.histRow}>
@@ -248,12 +279,14 @@ function Dashboard({ info, settings }: { info: LocalInfo; settings: ConnectionSe
                         size={18}
                         color={h.ok ? colors.accent : colors.warn}
                       />
-                      <Text style={styles.histHeard} numberOfLines={1}>
-                        {h.heard ? `„${h.heard}“` : '—'}
-                      </Text>
-                      <Text style={styles.histSay} numberOfLines={1}>
-                        {h.say}
-                      </Text>
+                      <View style={{ flex: 1, gap: 2 }}>
+                        <Text style={styles.histHeard} numberOfLines={1}>
+                          {h.heard ? `„${h.heard}“` : '—'}
+                        </Text>
+                        <Text style={styles.histSay} numberOfLines={3}>
+                          {h.say}
+                        </Text>
+                      </View>
                     </View>
                   ))}
                 </View>
@@ -369,7 +402,7 @@ const styles = StyleSheet.create({
   chipText: { color: colors.textDim, fontSize: 13 },
   histRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   histHeard: { color: colors.text, fontSize: 14, flexShrink: 1 },
-  histSay: { color: colors.textDim, fontSize: 13, marginLeft: 'auto', flexShrink: 1 },
+  histSay: { color: colors.textDim, fontSize: 13 },
   linkBtn: {
     flexDirection: 'row',
     alignItems: 'center',

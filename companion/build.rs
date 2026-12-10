@@ -1,5 +1,6 @@
 //! Bettet die Web-App (app/dist) in die Companion ein. Fehlt sie, kommt eine Hinweisseite rein,
 //! damit `cargo build` auch ohne vorherigen Web-Build funktioniert.
+//! Unter Windows bekommt die EXE außerdem ihr Symbol und ihre Beschreibung.
 
 use std::path::Path;
 
@@ -23,4 +24,16 @@ fn main() {
     println!("cargo:rerun-if-changed={dir}");
     println!("cargo:rerun-if-changed=../app/dist");
     println!("cargo:rerun-if-changed=web-missing");
+
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        println!("cargo:rerun-if-changed=assets/paddeck.ico");
+        let mut res = winresource::WindowsResource::new();
+        res.set_icon("assets/paddeck.ico")
+            .set("ProductName", "PadDeck")
+            .set("FileDescription", "PadDeck – iPad als Stream Deck")
+            .set("CompanyName", "PadDeck");
+        if let Err(e) = res.compile() {
+            println!("cargo:warning=EXE-Symbol nicht eingebettet: {e}");
+        }
+    }
 }

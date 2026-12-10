@@ -5,6 +5,12 @@
 //! laufend den Status zurück: Musik, Lautstärken, Mikrofon, offene Apps.
 
 #![cfg_attr(not(windows), allow(dead_code))]
+// Mit Figur + Tray ist PadDeck eine normale Windows-App ohne schwarzes Konsolenfenster.
+// Zum Fehlersuchen: `PadDeck.exe --console`.
+#![cfg_attr(
+    all(windows, feature = "buddy", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
 
 mod assistant;
 mod buddy;
@@ -195,11 +201,19 @@ impl Shared {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    #[cfg(windows)]
+    if std::env::args().any(|a| a == "--console") {
+        // Konsolenfenster für Ausgaben öffnen (die App selbst hat keins)
+        unsafe {
+            let _ = windows::Win32::System::Console::AllocConsole();
+        }
+    }
     let port = std::env::var("PADDECK_PORT")
         .ok()
         .and_then(|p| p.parse().ok())
         .unwrap_or(DEFAULT_PORT);
 
+    let first_start = !token_path().exists();
     let token = load_or_create_token()?;
     let pc_name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "PC".into());
     let (updates, _) = broadcast::channel(64);
@@ -273,12 +287,35 @@ async fn main() -> Result<()> {
     }
     shared.publish_clients();
 
-    let listener = TcpListener::bind(("0.0.0.0", port))
-        .await
-        .with_context(|| format!("Port {port} ist belegt – läuft PadDeck schon?"))?;
+    let listener = match TcpListener::bind(("0.0.0.0", port)).await {
+        Ok(l) => l,
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+            // PadDeck läuft schon (z. B. per Autostart): einfach das Dashboard zeigen
+            println!("PadDeck läuft schon – öffne das Dashboard.");
+            launcher::open_url(&format!("http://localhost:{port}/pc"));
+            return Ok(());
+        }
+        Err(e) => return Err(e).with_context(|| format!("Port {port} geht nicht")),
+    };
 
     print_banner(&shared, port);
-    buddy::spawn(port, &settings::get());
+    {
+        // Tray-Menü "Figur zeigen/ausblenden"
+        let shared = shared.clone();
+        buddy::spawn(
+            port,
+            &settings::get(),
+            Box::new(move |visible| {
+                let set = settings::update(&serde_json::json!({ "buddy": visible }));
+                buddy::apply(&set);
+                shared.publish("assistantSettings", set.public().to_string());
+            }),
+        );
+    }
+    if first_start && std::env::args().all(|a| a != "--background") {
+        // erster Start: Dashboard mit QR-Code fürs iPad zeigen
+        launcher::open_url(&format!("http://localhost:{port}/pc"));
+    }
     tokio::spawn(poll_media(shared.clone()));
     tokio::spawn(scan_launcher(shared.clone()));
 

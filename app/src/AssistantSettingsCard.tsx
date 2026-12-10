@@ -106,7 +106,7 @@ export function AssistantSettingsCard({
         />
       </View>
       <Text style={styles.small}>
-        Sag „Hey {settings.name}, …“ vor einem Befehl – oder halt einfach Strg+Alt+V bzw. die Figur gedrückt.
+        Sag „Hey {settings.name}, …“ vor einem Befehl – oder halt einfach Strg+Alt+Leertaste bzw. die Figur gedrückt.
       </Text>
       <Toggle
         label={`Auf „${settings.name}“ hören`}

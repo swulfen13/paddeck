@@ -37,6 +37,6 @@ To build it with the web app inside, run `npx expo export --platform web` in `..
 | `settings.rs` | Assistant settings in `assistant.json` (API key encrypted with DPAPI on Windows) |
 | `buddy.rs` | The character window on the taskbar (tao + WebView2) – only with `--features buddy` |
 | `assistant.rs` | Optional local assistant: asks Ollama when no fixed command matches; its tool calls are turned back into fixed commands |
-| `voice.rs` | Speech recognition (whisper.cpp), PC mic recording, Ctrl+Alt+V hotkey – only with `--features voice` |
+| `voice.rs` | Speech recognition (whisper.cpp), PC mic recording, Ctrl+Alt+Space hotkey – only with `--features voice` |
 
 Protocol: [`docs/PROTOCOL.md`](../docs/PROTOCOL.md). Tests: `cargo test`.

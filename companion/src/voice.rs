@@ -2,7 +2,7 @@
 //! `commands.rs` macht daraus PadDeck-Befehle.
 //!
 //! Wege zum Sprechen:
-//! - Tastenkombi Strg+Alt+V am PC (global) → nimmt mit dem PC-Mikro auf
+//! - Tastenkombi Strg+Alt+Leertaste am PC (global) → nimmt mit dem PC-Mikro auf
 //! - Knopf auf dem iPad / im PC-Dashboard ("voice.listen") → ebenfalls PC-Mikro
 //! - Audio vom Gerät selbst (z. B. iPad-Mikro, wo der Browser es erlaubt): Binär-Nachricht
 //!   mit 16-kHz-Mono-PCM (i16, little endian)
@@ -22,7 +22,8 @@ use serde_json::Value;
 
 use crate::commands::Context;
 
-pub const HOTKEY_LABEL: &str = "Strg+Alt+V";
+/// Nicht Strg+Alt+V: das benutzt Potato Clips schon für den Stimmeffekt.
+pub const HOTKEY_LABEL: &str = "Strg+Alt+Leertaste";
 /// Höchstens so viel Audio vom Gerät annehmen (15 s bei 16 kHz)
 pub const MAX_CLIENT_SAMPLES: usize = 16_000 * 15;
 
@@ -795,7 +796,7 @@ mod engine {
         }
     }
 
-    /// Globale Tastenkombi Strg+Alt+V (nur Windows).
+    /// Globale Tastenkombi Strg+Alt+Leertaste (nur Windows).
     mod hotkey {
         use std::sync::mpsc::Sender;
 
@@ -813,15 +814,20 @@ mod engine {
         pub fn start(tx: Sender<VoiceCmd>) {
             use std::time::{Duration, Instant};
             use windows::Win32::UI::Input::KeyboardAndMouse::{
-                GetAsyncKeyState, RegisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT,
+                GetAsyncKeyState, RegisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, VK_SPACE,
             };
             use windows::Win32::UI::WindowsAndMessaging::{GetMessageW, MSG, WM_HOTKEY};
 
             std::thread::Builder::new()
                 .name("paddeck-hotkey".into())
                 .spawn(move || unsafe {
-                    if RegisterHotKey(None, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'V' as u32)
-                        .is_err()
+                    if RegisterHotKey(
+                        None,
+                        1,
+                        MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
+                        VK_SPACE.0 as u32,
+                    )
+                    .is_err()
                     {
                         println!(
                             "Tastenkombi {} ist schon belegt – Sprachbefehle nur über den Knopf.",
@@ -833,9 +839,9 @@ mod engine {
                     while GetMessageW(&mut msg, None, 0, 0).as_bool() {
                         if msg.message == WM_HOTKEY {
                             crate::voice::PTT.press(&tx);
-                            // Push-to-Talk: warten, bis V losgelassen wird
+                            // Push-to-Talk: warten, bis die Leertaste losgelassen wird
                             let start = Instant::now();
-                            while GetAsyncKeyState('V' as i32) < 0
+                            while GetAsyncKeyState(VK_SPACE.0 as i32) < 0
                                 && start.elapsed() < Duration::from_secs(20)
                             {
                                 std::thread::sleep(Duration::from_millis(25));

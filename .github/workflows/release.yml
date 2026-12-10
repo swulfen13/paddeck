@@ -1,6 +1,7 @@
 name: Release
 
-# Push a tag like v0.1.0 → builds PadDeck-Companion.exe and attaches it to a GitHub release.
+# Tag wie v0.8.0 pushen → baut PadDeck-Setup-x.y.z.exe (Installer) und PadDeck.exe (ohne Installation)
+# und hängt beides an ein GitHub-Release.
 on:
   push:
     tags: ['v*']
@@ -11,7 +12,7 @@ permissions:
 
 jobs:
   companion:
-    name: Build PadDeck-Companion.exe
+    name: Build PadDeck (Installer + EXE)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -32,19 +33,46 @@ jobs:
           LIBCLANG_PATH: C:\Program Files\LLVM\bin
           GGML_NATIVE: 'OFF'
         run: cargo build --release --features voice,buddy
-      - name: Rename
-        run: Copy-Item companion/target/release/paddeck-companion.exe PadDeck-Companion.exe
+      - name: Version
+        id: v
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path companion/Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          if ($env:GITHUB_REF -like 'refs/tags/v*') { $v = $env:GITHUB_REF_NAME.Substring(1) }
+          "version=$v" >> $env:GITHUB_OUTPUT
+      - name: Collect EXE
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item companion/target/release/paddeck-companion.exe dist/PadDeck.exe
+      - name: Build installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc /DAppVersion=${{ steps.v.outputs.version }} packaging\installer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
-          name: PadDeck-Companion
-          path: PadDeck-Companion.exe
+          name: PadDeck-${{ steps.v.outputs.version }}
+          path: |
+            dist/PadDeck.exe
+            dist/PadDeck-Setup-*.exe
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: PadDeck-Companion.exe
+          files: |
+            dist/PadDeck-Setup-*.exe
+            dist/PadDeck.exe
           generate_release_notes: true
           body: |
-            **Download `PadDeck-Companion.exe` and double-click it.** It shows a link and a QR code –
-            open it on your iPad (camera or Safari) and you're in. No other install needed.
-            Full guide: see the README.
+            ## Installieren
+            1. **`PadDeck-Setup-${{ steps.v.outputs.version }}.exe`** herunterladen und starten (keine Admin-Rechte nötig).
+               Windows warnt evtl. „Der Computer wurde durch Windows geschützt“ → **Weitere Informationen → Trotzdem ausführen**.
+            2. PadDeck öffnet ein Dashboard mit **QR-Code** – mit der iPad-Kamera scannen, fertig.
+            3. Fragt Windows nach der Firewall: **Private Netzwerke** erlauben.
+
+            Ohne Installation: **`PadDeck.exe`** laden und doppelklicken.
+
+            Anleitung, Sprachbefehle und Assistent: siehe [README](https://github.com/swulfen13/paddeck#readme).

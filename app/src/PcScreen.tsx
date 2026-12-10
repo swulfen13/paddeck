@@ -2,6 +2,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
+import { AssistantSettingsCard } from './AssistantSettingsCard';
 import { VoiceState } from './protocol';
 import { ConnectionSettings } from './settings';
 import { colors, radius } from './theme';
@@ -33,6 +34,15 @@ const EXAMPLES = [
   'like this song',
   'take a screenshot',
   'next desktop',
+];
+
+/** Beispiele für den Assistenten (freie Sätze, nur wenn Ollama bereit ist) */
+const ASK_EXAMPLES = [
+  'make discord a bit quieter and play something chill',
+  "it's way too loud",
+  'what song is this?',
+  "I'm going afk, lock everything",
+  'how busy is my cpu?',
 ];
 
 /**
@@ -133,6 +143,14 @@ function Dashboard({ info, settings }: { info: LocalInfo; settings: ConnectionSe
       window.removeEventListener('keyup', up);
     };
   }, [pressIn, pressOut]);
+
+  // Rechtsklick auf die Figur öffnet /pc#assistant: dorthin scrollen
+  const hasSettings = !!companion.assistantSettings;
+  useEffect(() => {
+    if (hasSettings && window.location.hash === '#assistant') {
+      setTimeout(() => document.getElementById('assistant')?.scrollIntoView({ behavior: 'smooth' }), 300);
+    }
+  }, [hasSettings]);
 
   const runTyped = () => {
     const t = typed.trim();
@@ -269,6 +287,27 @@ function Dashboard({ info, settings }: { info: LocalInfo; settings: ConnectionSe
                 ))}
               </View>
 
+              {voice.assistant ? (
+                <View style={{ gap: 8 }}>
+                  <Text style={styles.small}>Frei fragen (Assistent)</Text>
+                  <View style={styles.chips}>
+                    {ASK_EXAMPLES.map((e) => (
+                      <Pressable
+                        key={e}
+                        onPress={() => {
+                          companion.send({ action: 'voice.text', target: e });
+                          lastKey.current = '';
+                        }}
+                        style={({ pressed }) => [styles.chip, styles.askChip, pressed && pressedStyle]}
+                      >
+                        <Ionicons name="sparkles-outline" size={13} color={colors.accent} />
+                        <Text style={styles.chipText}>{e}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                </View>
+              ) : null}
+
               {history.length ? (
                 <View style={{ gap: 10 }}>
                   <Text style={styles.small}>Zuletzt</Text>
@@ -294,6 +333,16 @@ function Dashboard({ info, settings }: { info: LocalInfo; settings: ConnectionSe
             </>
           )}
         </View>
+
+        {/* Assistent: Figur, Name, Anbieter */}
+        {companion.assistantSettings ? (
+          // neu aufbauen, wenn der Anbieter wechselt (Felder zurücksetzen)
+          <AssistantSettingsCard
+            key={`${companion.assistantSettings.provider}|${companion.assistantSettings.baseUrl}`}
+            settings={companion.assistantSettings}
+            send={companion.send}
+          />
+        ) : null}
 
         {/* Geräte */}
         <View style={[styles.card, styles.narrow]}>
@@ -400,6 +449,7 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   chipText: { color: colors.textDim, fontSize: 13 },
+  askChip: { flexDirection: 'row', alignItems: 'center', gap: 6, borderColor: colors.accent + '55' },
   histRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   histHeard: { color: colors.text, fontSize: 14, flexShrink: 1 },
   histSay: { color: colors.textDim, fontSize: 13 },

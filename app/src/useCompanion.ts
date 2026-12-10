@@ -9,6 +9,7 @@ import {
   MediaState,
   SoundboardState,
   SpotifyState,
+  AssistantSettings,
   ConnectedDevice,
   Stats,
   VoiceState,
@@ -37,6 +38,7 @@ type CompanionState = {
   spotify: SpotifyState | null;
   voice: VoiceState | null;
   devices: ConnectedDevice[];
+  assistantSettings: AssistantSettings | null;
   error: string | null;
 };
 
@@ -63,6 +65,7 @@ export function useCompanion(settings: ConnectionSettings, device = 'iPad') {
     spotify: null,
     voice: null,
     devices: [],
+    assistantSettings: null,
     error: null,
   });
   const ws = useRef<WebSocket | null>(null);
@@ -135,8 +138,12 @@ export function useCompanion(settings: ConnectionSettings, device = 'iPad') {
             error: msg.error ?? null,
             assistant: msg.assistant ?? null,
             assistantHint: msg.assistantHint ?? null,
+            wake: msg.wake ?? false,
           };
           setState((s) => ({ ...s, voice: v }));
+        } else if (msg.type === 'assistantSettings') {
+          const { type: _t, ...rest } = msg;
+          setState((s) => ({ ...s, assistantSettings: rest }));
         } else if (msg.type === 'clients') {
           const devices = msg.devices;
           setState((s) => ({ ...s, devices }));

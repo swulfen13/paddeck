@@ -41,6 +41,15 @@ pub struct Ptt {
 /// Kürzer gedrückt = "Tippen", länger = "Halten"
 const TAP: Duration = Duration::from_millis(350);
 
+/// Jeder Befehl an die Sprachsteuerung beendet ein laufendes Lauschen auf den Namen.
+pub static WAKE_INTERRUPT: AtomicBool = AtomicBool::new(false);
+
+/// Befehl an die Sprachsteuerung schicken (unterbricht das Lauschen auf den Namen).
+pub fn send(tx: &Sender<VoiceCmd>, cmd: VoiceCmd) {
+    WAKE_INTERRUPT.store(true, Ordering::SeqCst);
+    let _ = tx.send(cmd);
+}
+
 pub static PTT: Ptt = Ptt {
     held: AtomicBool::new(false),
     stop: AtomicBool::new(false),
@@ -58,7 +67,7 @@ impl Ptt {
         self.stop.store(false, Ordering::SeqCst);
         self.held.store(true, Ordering::SeqCst);
         *self.pressed.lock().unwrap() = Some(Instant::now());
-        let _ = tx.send(VoiceCmd::Listen);
+        send(tx, VoiceCmd::Listen);
     }
 
     /// Knopf/Taste losgelassen: nach langem Halten Aufnahme beenden,
@@ -118,6 +127,8 @@ pub struct VoiceState {
     /// Ollama läuft, Modell fehlt: dieser Befehl lädt es
     #[serde(rename = "assistantHint")]
     pub assistant_hint: Option<String>,
+    /// hört dauerhaft auf den Namen
+    pub wake: bool,
 }
 
 /// Verbindung zum Rest der Companion.
@@ -147,11 +158,53 @@ pub fn act(text: &str, hooks: &Hooks) -> (bool, String) {
     (ok, say)
 }
 
+/// Hat jemand den Namen gesagt? Gibt den Rest des Satzes zurück ("" = nur der Name).
+/// Unscharf, weil Whisper Namen gern etwas anders schreibt ("Noah" statt "Nova").
+pub fn wake_match(text: &str, name: &str) -> Option<String> {
+    let clean = |t: &str| -> Vec<String> {
+        t.to_lowercase()
+            .split(|c: char| !c.is_alphanumeric() && c != '\'')
+            .filter(|w| !w.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    let words = clean(text);
+    let name_words = clean(name);
+    if name_words.is_empty() || words.is_empty() {
+        return None;
+    }
+    let skip = words
+        .iter()
+        .take_while(|w| {
+            matches!(
+                w.as_str(),
+                "hey" | "hi" | "hello" | "ok" | "okay" | "yo" | "a"
+            )
+        })
+        .count()
+        .min(2);
+    let n = name_words.len();
+    if words.len() < skip + n {
+        return None;
+    }
+    let said = words[skip..skip + n].join(" ");
+    let wanted = name_words.join(" ");
+    let close = strsim::jaro_winkler(&said, &wanted) >= 0.86;
+    // ganz kurze Namen nur exakt (sonst feuert "Deck" bei "check")
+    let ok = if wanted.len() <= 4 {
+        said == wanted || (skip > 0 && close)
+    } else {
+        close
+    };
+    ok.then(|| words[skip + n..].join(" "))
+}
+
 /// Für die Anzeige: Modellname, wenn der Assistent bereit ist, sonst ein Hinweis.
 pub fn assistant_state() -> (Option<String>, Option<String>) {
     match crate::assistant::status() {
         crate::assistant::Status::Ready(m) => (Some(m), None),
         crate::assistant::Status::NoModel(m) => (None, Some(format!("ollama pull {m}"))),
+        crate::assistant::Status::NoKey(p) => (None, Some(format!("API key for {p} missing"))),
         crate::assistant::Status::NoOllama => (None, None),
     }
 }
@@ -225,6 +278,7 @@ mod engine {
         fn set(&mut self, f: impl FnOnce(&mut VoiceState)) {
             f(&mut self.state);
             (self.state.assistant, self.state.assistant_hint) = assistant_state();
+            self.state.wake = cfg!(windows) && crate::settings::get().wake;
             self.hooks.send(&self.state);
         }
 
@@ -304,7 +358,11 @@ mod engine {
         }
 
         fn transcribe(&mut self, samples: &[f32]) -> Result<String, String> {
-            let hint = crate::commands::prompt_hint(&(self.hooks.context)());
+            let hint = format!(
+                "Hey {}. {}",
+                crate::settings::get().name,
+                crate::commands::prompt_hint(&(self.hooks.context)())
+            );
             let ctx = self.ctx.as_ref().ok_or("Modell nicht geladen")?;
             let mut state = ctx.create_state().map_err(|e| e.to_string())?;
             let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
@@ -440,7 +498,36 @@ mod engine {
     }
 
     fn run(mut e: Engine, rx: Receiver<VoiceCmd>) {
-        while let Ok(cmd) = rx.recv() {
+        use std::sync::mpsc::{RecvTimeoutError, TryRecvError};
+        let mut wake_broken = false;
+        loop {
+            let wake = cfg!(windows) && !wake_broken && crate::settings::get().wake;
+            let cmd = if wake {
+                match rx.try_recv() {
+                    Ok(c) => c,
+                    Err(TryRecvError::Empty) => {
+                        if let Err(err) = e.wake_cycle(&rx) {
+                            wake_broken = true;
+                            e.set(|s| {
+                                s.status = "error";
+                                s.error = Some(err);
+                            });
+                        }
+                        continue;
+                    }
+                    Err(TryRecvError::Disconnected) => break,
+                }
+            } else {
+                match rx.recv_timeout(Duration::from_secs(1)) {
+                    Ok(c) => c,
+                    Err(RecvTimeoutError::Timeout) => {
+                        wake_broken = wake_broken && crate::settings::get().wake; // wieder einschalten = neuer Versuch
+                        continue;
+                    }
+                    Err(RecvTimeoutError::Disconnected) => break,
+                }
+            };
+            WAKE_INTERRUPT.store(false, Ordering::SeqCst);
             match cmd {
                 VoiceCmd::Download => {
                     if let Err(err) = e.ensure_model() {
@@ -454,42 +541,80 @@ mod engine {
                     let samples = pcm.iter().map(|v| *v as f32 / 32768.0).collect();
                     e.handle_audio(samples);
                 }
-                VoiceCmd::Listen => {
-                    // Modell vorher laden, damit nach dem Sprechen nicht gewartet werden muss
-                    if let Err(err) = e.ensure_model() {
-                        e.set(|s| {
-                            s.status = "error";
-                            s.error = Some(err);
-                        });
-                        continue;
-                    }
-                    if PTT.stop.load(Ordering::SeqCst) {
-                        // schon losgelassen, während das Modell noch lud
-                        e.set(|s| s.status = "idle");
-                        continue;
-                    }
-                    e.set(|s| {
-                        s.status = "listening";
-                        s.heard = None;
-                        s.say = None;
-                        s.ok = None;
-                        s.error = None;
-                    });
-                    PTT.recording.store(true, Ordering::SeqCst);
-                    let result = mic::record(&PTT);
-                    PTT.recording.store(false, Ordering::SeqCst);
-                    PTT.stop.store(false, Ordering::SeqCst);
-                    // Befehle, die währenddessen kamen (z. B. doppelt gedrückt), verwerfen
-                    while let Ok(VoiceCmd::Listen) = rx.try_recv() {}
-                    match result {
-                        Ok(samples) => e.handle_audio(samples),
-                        Err(err) => e.set(|s| {
-                            s.status = "error";
-                            s.error = Some(err);
-                        }),
-                    }
-                }
+                VoiceCmd::Listen => e.listen(&rx),
             }
+        }
+    }
+
+    impl Engine {
+        /// Mit dem PC-Mikro einen Befehl aufnehmen und ausführen.
+        fn listen(&mut self, rx: &Receiver<VoiceCmd>) {
+            // Modell vorher laden, damit nach dem Sprechen nicht gewartet werden muss
+            if let Err(err) = self.ensure_model() {
+                self.set(|s| {
+                    s.status = "error";
+                    s.error = Some(err);
+                });
+                return;
+            }
+            if PTT.stop.load(Ordering::SeqCst) {
+                // schon losgelassen, während das Modell noch lud
+                self.set(|s| s.status = "idle");
+                return;
+            }
+            self.set(|s| {
+                s.status = "listening";
+                s.heard = None;
+                s.say = None;
+                s.ok = None;
+                s.error = None;
+            });
+            PTT.recording.store(true, Ordering::SeqCst);
+            let result = mic::record(&PTT, false);
+            PTT.recording.store(false, Ordering::SeqCst);
+            PTT.stop.store(false, Ordering::SeqCst);
+            // Befehle, die währenddessen kamen (z. B. doppelt gedrückt), verwerfen
+            while let Ok(VoiceCmd::Listen) = rx.try_recv() {}
+            match result {
+                Ok(samples) => self.handle_audio(samples),
+                Err(err) => self.set(|s| {
+                    s.status = "error";
+                    s.error = Some(err);
+                }),
+            }
+        }
+
+        /// Einmal auf den Namen lauschen (bis zu ~10 s). Nur Fehler beim Mikro/Modell geben Err.
+        fn wake_cycle(&mut self, rx: &Receiver<VoiceCmd>) -> Result<(), String> {
+            self.ensure_model()?;
+            WAKE_INTERRUPT.store(false, Ordering::SeqCst);
+            let samples = mic::record(&PTT, true)?;
+            if samples.len() < 16_000 / 3 || WAKE_INTERRUPT.load(Ordering::SeqCst) {
+                return Ok(());
+            }
+            let text = self.transcribe(&pad(samples))?;
+            let name = crate::settings::get().name;
+            let Some(rest) = super::wake_match(&text, &name) else {
+                return Ok(());
+            };
+            println!("Wake: „{text}“");
+            if rest.is_empty() {
+                // nur der Name: jetzt den Befehl abwarten
+                PTT.stop.store(false, Ordering::SeqCst);
+                PTT.held.store(false, Ordering::SeqCst);
+                self.listen(rx);
+            } else {
+                self.set(|s| s.status = "thinking");
+                let (ok, say) = act(&rest, &self.hooks);
+                self.set(|s| {
+                    s.status = "idle";
+                    s.heard = Some(text.clone());
+                    s.say = Some(say);
+                    s.ok = Some(ok);
+                    s.error = None;
+                });
+            }
+            Ok(())
         }
     }
 
@@ -501,7 +626,7 @@ mod engine {
         }
 
         #[cfg(not(windows))]
-        pub fn record(_ptt: &crate::voice::Ptt) -> Result<Vec<f32>, String> {
+        pub fn record(_ptt: &crate::voice::Ptt, _wake: bool) -> Result<Vec<f32>, String> {
             Err("PC-Mikrofon gibt es nur unter Windows".into())
         }
 
@@ -552,7 +677,9 @@ mod engine {
                 .map_err(|e| format!("Mikrofon lässt sich nicht öffnen: {e}"))
             }
 
-            pub fn record(ptt: &crate::voice::Ptt) -> Result<Vec<f32>, String> {
+            /// `wake`: auf den Namen lauschen – lange auf Sprache warten, nur den gesprochenen Teil
+            /// zurückgeben, bei jedem anderen Befehl (`WAKE_INTERRUPT`) sofort abbrechen.
+            pub fn record(ptt: &crate::voice::Ptt, wake: bool) -> Result<Vec<f32>, String> {
                 let dev = cpal::default_host()
                     .default_input_device()
                     .ok_or("Kein Mikrofon am PC gefunden")?;
@@ -584,6 +711,7 @@ mod engine {
                 let mut noise: Option<f32> = None;
                 let mut speech_at: Option<Instant> = None;
                 let mut last_loud = Instant::now();
+                let mut speech_index = 0usize;
                 loop {
                     std::thread::sleep(Duration::from_millis(50));
                     let level = {
@@ -599,7 +727,30 @@ mod engine {
                     let threshold = (noise.unwrap_or(0.0) * 2.5).max(0.012);
                     if level > threshold {
                         last_loud = Instant::now();
-                        speech_at.get_or_insert_with(Instant::now);
+                        if speech_at.is_none() {
+                            speech_at = Some(Instant::now());
+                            // 0,3 s vor dem Sprechen behalten
+                            speech_index = buf
+                                .lock()
+                                .unwrap()
+                                .len()
+                                .saturating_sub(rate as usize * 3 / 10 + window);
+                        }
+                    }
+                    if wake {
+                        if crate::voice::WAKE_INTERRUPT.load(Ordering::SeqCst) {
+                            return Ok(Vec::new());
+                        }
+                        let talked = speech_at.map(|t| t.elapsed()).unwrap_or_default();
+                        let done = speech_at.is_some()
+                            && last_loud.elapsed() >= Duration::from_millis(700);
+                        if done
+                            || talked >= Duration::from_secs(6)
+                            || (speech_at.is_none() && elapsed >= Duration::from_secs(10))
+                        {
+                            break;
+                        }
+                        continue;
                     }
                     // beim Halten zählt nur das Loslassen
                     let held = ptt.held.load(Ordering::SeqCst);
@@ -616,7 +767,10 @@ mod engine {
                 if speech_at.is_none() {
                     return Ok(Vec::new());
                 }
-                let samples = std::mem::take(&mut *buf.lock().unwrap());
+                let mut samples = std::mem::take(&mut *buf.lock().unwrap());
+                if wake {
+                    samples.drain(..speech_index.min(samples.len()));
+                }
                 Ok(resample(&samples, rate, 16_000))
             }
 
@@ -696,6 +850,35 @@ mod engine {
 
     #[cfg(test)]
     mod tests {
+        #[test]
+        fn wake_words() {
+            use super::super::wake_match;
+            assert_eq!(
+                wake_match("Hey Nova, next song.", "Nova").as_deref(),
+                Some("next song")
+            );
+            assert_eq!(
+                wake_match("Hey Noah, pause the music", "Nova").as_deref(),
+                Some("pause the music")
+            );
+            assert_eq!(wake_match("Now play something", "Nova"), None);
+            assert_eq!(wake_match("Nova.", "Nova").as_deref(), Some(""));
+            assert_eq!(wake_match("I told her about it", "Nova"), None);
+            assert_eq!(wake_match("check this out", "Deck"), None);
+            assert_eq!(
+                wake_match("Hey deck, volume up", "Deck").as_deref(),
+                Some("volume up")
+            );
+            assert_eq!(
+                wake_match("Hey Dec volume up", "Deck").as_deref(),
+                Some("volume up")
+            );
+            assert_eq!(
+                wake_match("Mister Robot play", "Mister Robot").as_deref(),
+                Some("play")
+            );
+        }
+
         #[test]
         fn push_to_talk() {
             use super::super::*;

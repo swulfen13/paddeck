@@ -36,8 +36,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
-      - run: cargo clippy --all-targets --features voice -- -D warnings
-      - run: cargo test --features voice
+      - run: cargo clippy --all-targets --features voice,buddy -- -D warnings
+      - run: cargo test --features voice,buddy
 
   app:
     name: App (Expo)

@@ -34,6 +34,8 @@ To build it with the web app inside, run `npx expo export --platform web` in `..
 | `potato.rs` | Bridge to the Potato Clips soundboard |
 | `keys.rs` | Key combo parser |
 | `commands.rs` | English voice commands → PadDeck commands (patterns + fuzzy names, tested) |
+| `settings.rs` | Assistant settings in `assistant.json` (API key encrypted with DPAPI on Windows) |
+| `buddy.rs` | The character window on the taskbar (tao + WebView2) – only with `--features buddy` |
 | `assistant.rs` | Optional local assistant: asks Ollama when no fixed command matches; its tool calls are turned back into fixed commands |
 | `voice.rs` | Speech recognition (whisper.cpp), PC mic recording, Ctrl+Alt+V hotkey – only with `--features voice` |
 

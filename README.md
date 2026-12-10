@@ -75,6 +75,19 @@ Examples: `next song` · `pause` · `play` · `volume up` · `volume 30` · `spo
 
 On purpose there is **no** shutdown, restart or "end process" by voice. Recognition is fixed patterns, not an AI agent, so a command only ever does what you'd expect. You can start sentences with "hey deck" but don't have to.
 
+### Your assistant on the taskbar
+
+The companion puts a small character on your taskbar (bottom right). **Hold it** and speak – same as Ctrl+Alt+V. It shows what it heard and what it did in a speech bubble, dozes off when you don't need it, and hides while a game or video runs fullscreen. Right-click opens its settings.
+
+In the PC dashboard (`/pc`) you can set:
+
+- **Look** – Blob, Robo, Kitty or Orb, plus a colour
+- **Name** – also the activation word: *"Hey Nova, next song"*. Optional and experimental: **listen for the name** all the time (keeps the PC mic open; every sentence is checked locally, costs a little CPU while you talk)
+- **Taskbar** – show/hide, left/center/right
+- **Who thinks** – local with **Ollama** (default, nothing leaves your PC), **OpenAI-compatible** (OpenAI, Groq, OpenRouter, LM Studio …) or **Anthropic**. API keys are stored encrypted for your Windows account (DPAPI) and are never sent to the iPad. Speech recognition always stays local; with an API provider only sentences that no fixed command understands are sent, together with app, playlist and song names.
+
+Settings can only be changed from the PC itself (localhost), not from the iPad.
+
 ### Local assistant (optional)
 
 With [Ollama](https://ollama.com) installed, PadDeck also understands free sentences and questions, still completely local:

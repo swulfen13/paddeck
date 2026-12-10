@@ -7,12 +7,14 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 mod assistant;
+mod buddy;
 mod commands;
 mod keys;
 mod launcher;
 mod media;
 mod potato;
 mod protocol;
+mod settings;
 mod spotify;
 mod stats;
 mod system;
@@ -247,6 +249,7 @@ async fn main() -> Result<()> {
         }),
     });
     *shared.voice.lock().unwrap() = voice_tx;
+    shared.publish("assistantSettings", settings::get().public().to_string());
     {
         // Assistent-Status (Ollama an/aus) regelmäßig fürs Dashboard aktualisieren
         let shared = shared.clone();
@@ -275,6 +278,7 @@ async fn main() -> Result<()> {
         .with_context(|| format!("Port {port} ist belegt – läuft PadDeck schon?"))?;
 
     print_banner(&shared, port);
+    buddy::spawn(port, &settings::get());
     tokio::spawn(poll_media(shared.clone()));
     tokio::spawn(scan_launcher(shared.clone()));
 
@@ -468,7 +472,7 @@ async fn handle_client(stream: TcpStream, addr: SocketAddr, shared: Arc<Shared>)
         .unwrap()
         .insert(addr.to_string(), device.clone());
     shared.publish_clients();
-    let result = client_loop(&mut tx, &mut rx, &shared).await;
+    let result = client_loop(&mut tx, &mut rx, &shared, addr.ip().is_loopback()).await;
     shared.clients.lock().unwrap().remove(&addr.to_string());
     shared.publish_clients();
     println!("[{addr}] {device} hat getrennt");
@@ -478,7 +482,12 @@ async fn handle_client(stream: TcpStream, addr: SocketAddr, shared: Arc<Shared>)
 type WsTx = futures_util::stream::SplitSink<tokio_tungstenite::WebSocketStream<TcpStream>, Message>;
 type WsRx = futures_util::stream::SplitStream<tokio_tungstenite::WebSocketStream<TcpStream>>;
 
-async fn client_loop(tx: &mut WsTx, rx: &mut WsRx, shared: &Arc<Shared>) -> Result<()> {
+async fn client_loop(
+    tx: &mut WsTx,
+    rx: &mut WsRx,
+    shared: &Arc<Shared>,
+    local: bool,
+) -> Result<()> {
     let welcome = ServerMsg::Welcome {
         pc: &shared.pc_name,
         version: env!("CARGO_PKG_VERSION"),
@@ -494,6 +503,19 @@ async fn client_loop(tx: &mut WsTx, rx: &mut WsRx, shared: &Arc<Shared>) -> Resu
     loop {
         tokio::select! {
             incoming = rx.next() => match incoming {
+                Some(Ok(Message::Text(text))) if text.contains("\"assistant.settings\"") => {
+                    // Einstellungen (inkl. API-Schlüssel) nur vom PC selbst ändern lassen
+                    let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+                    if local && v["action"] == "assistant.settings" {
+                        let set = settings::update(&v["settings"]);
+                        buddy::apply(&set);
+                        shared.publish("assistantSettings", set.public().to_string());
+                    } else if v["action"] == "assistant.settings" {
+                        println!("Assistent-Einstellungen nur am PC änderbar – ignoriert");
+                    } else {
+                        handle_text(&text, shared).await;
+                    }
+                }
                 Some(Ok(Message::Text(text))) => handle_text(&text, shared).await,
                 Some(Ok(Message::Binary(bytes))) => {
                     // Sprachaufnahme vom Gerät: 16 kHz, mono, i16 little endian
@@ -504,7 +526,7 @@ async fn client_loop(tx: &mut WsTx, rx: &mut WsRx, shared: &Arc<Shared>) -> Resu
                         .take(voice::MAX_CLIENT_SAMPLES)
                         .map(|b| i16::from_le_bytes(*b))
                         .collect();
-                    let _ = shared.voice.lock().unwrap().send(voice::VoiceCmd::Audio(pcm));
+                    voice::send(&shared.voice.lock().unwrap(), voice::VoiceCmd::Audio(pcm));
                 }
                 Some(Ok(Message::Close(_))) | None => break,
                 Some(Ok(_)) => {} // Ping/Pong ignorieren
@@ -568,9 +590,7 @@ async fn handle_text(text: &str, shared: &Shared) {
                 // Push-to-Talk: halten = aufnehmen bis Loslassen
                 "voice.hold" => voice::PTT.press(&tx),
                 "voice.release" => voice::PTT.release(),
-                _ => {
-                    let _ = tx.send(voice::VoiceCmd::Download);
-                }
+                _ => voice::send(&tx, voice::VoiceCmd::Download),
             }
             return;
         }

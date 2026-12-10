@@ -21,11 +21,13 @@ strsim = "0.11.1"
 sysinfo = "0.40.5"
 tokio = { version = "1", features = ["full"] }
 tokio-tungstenite = "0.24"
-ureq = { version = "2", default-features = false }
+ureq = { version = "2", default-features = false, features = ["tls"] }
 whisper-rs = { version = "0.16.0", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 cpal = { version = "0.18", optional = true }
+tao = { version = "0.38", optional = true }
+wry = { version = "0.58", optional = true }
 windows-core = "0.58"
 windows = { version = "0.58", features = [
   "Foundation",
@@ -36,8 +38,10 @@ windows = { version = "0.58", features = [
   "Win32_Devices_FunctionDiscovery",
   "Win32_Foundation",
   "Win32_Graphics_Dwm",
+  "Win32_Graphics_Gdi",
   "Win32_Media_Audio",
   "Win32_Media_Audio_Endpoints",
+  "Win32_Security_Cryptography",
   "Win32_System_Com",
   "Win32_System_Com_StructuredStorage",
   "Win32_System_Power",
@@ -54,3 +58,5 @@ windows = { version = "0.58", features = [
 default = []
 # Sprachbefehle (Whisper, lokal). Braucht zum Bauen CMake und LLVM/Clang.
 voice = ["dep:whisper-rs", "dep:cpal"]
+# Assistent-Figur über der Taskleiste (Windows, WebView2)
+buddy = ["dep:tao", "dep:wry"]

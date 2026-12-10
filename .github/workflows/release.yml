@@ -31,7 +31,7 @@ jobs:
         env:
           LIBCLANG_PATH: C:\Program Files\LLVM\bin
           GGML_NATIVE: 'OFF'
-        run: cargo build --release --features voice
+        run: cargo build --release --features voice,buddy
       - name: Rename
         run: Copy-Item companion/target/release/paddeck-companion.exe PadDeck-Companion.exe
       - uses: actions/upload-artifact@v4

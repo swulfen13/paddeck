@@ -1,0 +1,223 @@
+//! Die Assistent-Figur als kleines, durchsichtiges Fenster, das auf der Taskleiste sitzt.
+//! Das Fenster zeigt nur http://localhost:<port>/buddy.html (WebView2) – Figur, Sprechblase
+//! und Push-to-Talk laufen dort über dieselbe Verbindung wie das Dashboard.
+//! Nur unter Windows und nur mit Cargo-Feature `buddy`.
+
+use crate::settings::AssistantSettings;
+
+#[cfg(all(windows, feature = "buddy"))]
+pub use win::{apply, spawn};
+
+/// Ohne Feature/Windows: nichts tun.
+#[cfg(not(all(windows, feature = "buddy")))]
+pub fn spawn(_port: u16, _settings: &AssistantSettings) {}
+
+#[cfg(not(all(windows, feature = "buddy")))]
+pub fn apply(_settings: &AssistantSettings) {}
+
+#[cfg(all(windows, feature = "buddy"))]
+mod win {
+    use std::sync::OnceLock;
+    use std::time::{Duration, Instant};
+
+    use tao::dpi::{LogicalSize, PhysicalPosition};
+    use tao::event::{Event, StartCause};
+    use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
+    use tao::platform::windows::{EventLoopBuilderExtWindows, WindowBuilderExtWindows};
+    use tao::window::WindowBuilder;
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowRect, SystemParametersInfoW, SPI_GETWORKAREA,
+        SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    };
+    use wry::WebViewBuilder;
+
+    use super::AssistantSettings;
+
+    /// Breite des Fensters (logische Pixel); die Höhe kommt von der Seite
+    const WIDTH: f64 = 240.0;
+    /// so weit ragt die Figur in die Taskleiste hinein ("sitzt drauf")
+    const SINK: f64 = 6.0;
+
+    #[derive(Debug)]
+    enum Msg {
+        Height(f64),
+        Apply { visible: bool, position: String },
+        OpenSettings,
+    }
+
+    static PROXY: OnceLock<EventLoopProxy<Msg>> = OnceLock::new();
+
+    /// Neue Einstellungen (an/aus, Position) ans Fenster geben.
+    pub fn apply(s: &AssistantSettings) {
+        if let Some(p) = PROXY.get() {
+            let _ = p.send_event(Msg::Apply {
+                visible: s.buddy,
+                position: s.position.clone(),
+            });
+        }
+    }
+
+    fn work_area() -> RECT {
+        let mut r = RECT::default();
+        unsafe {
+            let _ = SystemParametersInfoW(
+                SPI_GETWORKAREA,
+                0,
+                Some(&mut r as *mut RECT as *mut _),
+                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+            );
+        }
+        r
+    }
+
+    /// Läuft gerade etwas im Vollbild (Spiel, Video)? Dann Figur ausblenden.
+    fn fullscreen_app() -> bool {
+        unsafe {
+            let fg = GetForegroundWindow();
+            if fg.is_invalid() {
+                return false;
+            }
+            let mut r = RECT::default();
+            if GetWindowRect(fg, &mut r).is_err() {
+                return false;
+            }
+            let mon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
+            let mut mi = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if !GetMonitorInfoW(mon, &mut mi).as_bool() {
+                return false;
+            }
+            let m = mi.rcMonitor;
+            r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom
+        }
+    }
+
+    pub fn spawn(port: u16, settings: &AssistantSettings) {
+        let start_visible = settings.buddy;
+        let start_position = settings.position.clone();
+        std::thread::Builder::new()
+            .name("paddeck-buddy".into())
+            .spawn(move || run(port, start_visible, start_position))
+            .ok();
+    }
+
+    fn run(port: u16, mut visible: bool, mut position: String) {
+        let event_loop = EventLoopBuilder::<Msg>::with_user_event()
+            .with_any_thread(true)
+            .build();
+        let proxy = event_loop.create_proxy();
+        let _ = PROXY.set(proxy.clone());
+
+        let window = match WindowBuilder::new()
+            .with_title("PadDeck Buddy")
+            .with_decorations(false)
+            .with_transparent(true)
+            .with_always_on_top(true)
+            .with_resizable(false)
+            .with_skip_taskbar(true)
+            .with_undecorated_shadow(false)
+            .with_visible(false)
+            .with_inner_size(LogicalSize::new(WIDTH, 122.0))
+            .build(&event_loop)
+        {
+            Ok(w) => w,
+            Err(e) => {
+                eprintln!("Buddy-Fenster geht nicht: {e}");
+                return;
+            }
+        };
+
+        let ipc = proxy.clone();
+        let webview = WebViewBuilder::new()
+            .with_url(format!("http://localhost:{port}/buddy.html"))
+            .with_transparent(true)
+            .with_background_color((0, 0, 0, 0))
+            .with_ipc_handler(move |req| {
+                let body = req.body();
+                if let Some(h) = body
+                    .strip_prefix("size:")
+                    .and_then(|h| h.trim().parse::<f64>().ok())
+                {
+                    let _ = ipc.send_event(Msg::Height(h.clamp(60.0, 400.0)));
+                } else if body == "settings" {
+                    let _ = ipc.send_event(Msg::OpenSettings);
+                }
+            })
+            .build(&window);
+        let _webview = match webview {
+            Ok(w) => w,
+            Err(e) => {
+                eprintln!("Buddy braucht WebView2 (ist in Windows 10/11 meist drin): {e}");
+                return;
+            }
+        };
+
+        let mut height = 122.0;
+        let mut hidden_for_fullscreen = false;
+        let place = |window: &tao::window::Window, height: f64, position: &str| {
+            let scale = window.scale_factor();
+            window.set_inner_size(LogicalSize::new(WIDTH, height));
+            let wa = work_area();
+            let w = (WIDTH * scale) as i32;
+            let h = (height * scale) as i32;
+            let margin = (24.0 * scale) as i32;
+            let x = match position {
+                "left" => wa.left + margin,
+                "center" => (wa.left + wa.right - w) / 2,
+                _ => wa.right - w - margin,
+            };
+            let y = wa.bottom - h + (SINK * scale) as i32;
+            window.set_outer_position(PhysicalPosition::new(x, y));
+        };
+        place(&window, height, &position);
+        window.set_visible(visible);
+
+        let mut next_check = Instant::now();
+        event_loop.run(move |event, _, flow| {
+            *flow = ControlFlow::WaitUntil(next_check);
+            match event {
+                Event::NewEvents(StartCause::ResumeTimeReached { .. })
+                | Event::NewEvents(StartCause::Init) => {
+                    next_check = Instant::now() + Duration::from_secs(2);
+                    *flow = ControlFlow::WaitUntil(next_check);
+                    if visible {
+                        // Vollbild-Spiel oder -Video: Figur weg; sonst wieder ganz nach vorn (über die Taskleiste)
+                        let full = fullscreen_app();
+                        if full != hidden_for_fullscreen {
+                            hidden_for_fullscreen = full;
+                            window.set_visible(!full);
+                        }
+                        if !full {
+                            window.set_always_on_top(true);
+                        }
+                    }
+                }
+                Event::UserEvent(Msg::Height(h)) => {
+                    if (h - height).abs() > 0.5 {
+                        height = h;
+                        place(&window, height, &position);
+                    }
+                }
+                Event::UserEvent(Msg::Apply {
+                    visible: v,
+                    position: p,
+                }) => {
+                    visible = v;
+                    position = p;
+                    place(&window, height, &position);
+                    window.set_visible(visible && !hidden_for_fullscreen);
+                }
+                Event::UserEvent(Msg::OpenSettings) => {
+                    crate::launcher::open_url(&format!("http://localhost:{port}/pc#assistant"));
+                }
+                _ => {}
+            }
+        });
+    }
+}

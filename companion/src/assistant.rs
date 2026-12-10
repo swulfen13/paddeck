@@ -11,33 +11,37 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use crate::commands::{self, Context, Outcome};
+use crate::settings::{self, AssistantSettings};
 
 /// Höchstens so viele Aktionen pro Satz
 const MAX_ACTIONS: usize = 5;
 
-pub fn base_url() -> String {
-    std::env::var("PADDECK_OLLAMA_URL")
-        .unwrap_or_else(|_| "http://127.0.0.1:11434".into())
-        .trim_end_matches('/')
-        .to_string()
-}
-
-pub fn model() -> String {
-    std::env::var("PADDECK_ASSISTANT_MODEL").unwrap_or_else(|_| "qwen3.5:4b".into())
-}
-
-/// Läuft Ollama, und ist das Modell da? Ergebnis wird 30 s gemerkt.
+/// Ist der Assistent einsatzbereit? Ergebnis wird 30 s gemerkt (bis die Einstellungen sich ändern).
 pub fn status() -> Status {
-    static CACHE: Mutex<Option<(Instant, Status)>> = Mutex::new(None);
+    static CACHE: Mutex<Option<(Instant, String, Status)>> = Mutex::new(None);
+    let set = settings::get();
+    let key = format!(
+        "{}|{}|{}|{}",
+        set.provider,
+        set.model(),
+        set.base_url(),
+        set.api_key_stored.len()
+    );
     let mut c = CACHE.lock().unwrap();
-    if let Some((at, s)) = c.as_ref() {
-        if at.elapsed() < Duration::from_secs(30) {
+    if let Some((at, k, s)) = c.as_ref() {
+        if at.elapsed() < Duration::from_secs(30) && *k == key {
             return s.clone();
         }
     }
-    let s = check();
-    *c = Some((Instant::now(), s.clone()));
+    let s = check(&set);
+    *c = Some((Instant::now(), key, s.clone()));
     s
+}
+
+/// Läuft die Adresse auf diesem PC (LM Studio, Ollama …)?
+fn is_local(url: &str) -> bool {
+    let rest = url.split("://").nth(1).unwrap_or(url);
+    rest.starts_with("127.") || rest.starts_with("localhost") || rest.starts_with("[::1]")
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -46,12 +50,21 @@ pub enum Status {
     NoOllama,
     /// Ollama läuft, Modell fehlt: `ollama pull <model>`
     NoModel(String),
+    /// API-Anbieter ohne Schlüssel
+    NoKey(String),
     Ready(String),
 }
 
-fn check() -> Status {
-    let model = model();
-    let tags = ureq::get(&format!("{}/api/tags", base_url()))
+fn check(set: &AssistantSettings) -> Status {
+    let model = set.model();
+    if set.provider != "ollama" {
+        return if !set.api_key().is_empty() || is_local(&set.base_url()) {
+            Status::Ready(model)
+        } else {
+            Status::NoKey(set.provider.clone())
+        };
+    }
+    let tags = ureq::get(&format!("{}/api/tags", set.base_url()))
         .timeout(Duration::from_millis(800))
         .call()
         .ok()
@@ -180,7 +193,7 @@ fn tools() -> Value {
     ])
 }
 
-fn system_prompt(ctx: &Context) -> String {
+fn system_prompt(ctx: &Context, name: &str) -> String {
     let pct = |v: f32| (v * 100.0).round() as i32;
     let mut apps: Vec<String> = ctx
         .audio_apps
@@ -201,7 +214,7 @@ fn system_prompt(ctx: &Context) -> String {
             .join(", ")
     };
     format!(
-        "You are PadDeck, a voice assistant that controls the user's Windows PC. \
+        "You are {name}, a voice assistant that controls the user's Windows PC. \
          Use the tools to do what the user asks; you may call several. \
          Only use names that appear in the lists below (pick the closest one). \
          If the user only asks a question, answer it in one short sentence from the info below, without tools. \
@@ -406,44 +419,181 @@ fn outcome_from(message: &Value, ctx: &Context) -> Outcome {
     Outcome { commands, say }
 }
 
-/// Freien Satz vom Modell verstehen lassen. Blockiert (bis ~60 s beim ersten Laden des Modells).
+/// Freien Satz vom Modell verstehen lassen. Blockiert (bis ~60 s beim ersten Laden eines lokalen Modells).
 pub fn ask(text: &str, ctx: &Context) -> Result<Outcome, String> {
+    let set = settings::get();
+    let system = system_prompt(ctx, &set.name);
+    let message = match set.provider.as_str() {
+        "openai" => ask_openai(&set, &system, text)?,
+        "anthropic" => ask_anthropic(&set, &system, text)?,
+        _ => ask_ollama(&set, &system, text)?,
+    };
+    Ok(outcome_from(&message, ctx))
+}
+
+fn post(url: &str, headers: &[(&str, String)], body: &Value) -> Result<Value, String> {
+    let mut req = ureq::post(url)
+        .timeout(Duration::from_secs(90))
+        .set("Content-Type", "application/json");
+    for (k, v) in headers {
+        req = req.set(k, v);
+    }
+    let resp = req.send_string(&body.to_string()).map_err(|e| match e {
+        ureq::Error::Status(code, r) => {
+            let detail = r.into_string().unwrap_or_default();
+            let msg = serde_json::from_str::<Value>(&detail)
+                .ok()
+                .and_then(|v| {
+                    v["error"]["message"]
+                        .as_str()
+                        .or(v["error"].as_str())
+                        .map(str::to_string)
+                })
+                .unwrap_or(detail);
+            match code {
+                401 | 403 => "API key was rejected".to_string(),
+                _ => format!(
+                    "Error {code}: {}",
+                    msg.chars().take(160).collect::<String>()
+                ),
+            }
+        }
+        ureq::Error::Transport(t) => format!("Can't reach the assistant ({})", t.kind()),
+    })?;
+    serde_json::from_str(&resp.into_string().map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+}
+
+fn ask_ollama(set: &AssistantSettings, system: &str, text: &str) -> Result<Value, String> {
     let body = json!({
-        "model": model(),
-        "messages": [
-            { "role": "system", "content": system_prompt(ctx) },
-            { "role": "user", "content": text }
-        ],
+        "model": set.model(),
+        "messages": [{ "role": "system", "content": system }, { "role": "user", "content": text }],
         "tools": tools(),
         "stream": false,
         "think": false,
         "keep_alive": "30m",
         "options": { "temperature": 0 }
     });
-    let resp = ureq::post(&format!("{}/api/chat", base_url()))
-        .timeout(Duration::from_secs(90))
-        .set("Content-Type", "application/json")
-        .send_string(&body.to_string())
-        .map_err(|e| match e {
-            ureq::Error::Status(404, _) => format!(
+    let v = post(&format!("{}/api/chat", set.base_url()), &[], &body).map_err(|e| {
+        if e.starts_with("Error 404") {
+            format!(
                 "Model {} is missing – run: ollama pull {}",
-                model(),
-                model()
-            ),
-            ureq::Error::Status(code, r) => format!(
-                "Ollama error {code}: {}",
-                r.into_string().unwrap_or_default()
-            ),
-            ureq::Error::Transport(_) => "Ollama isn't running".to_string(),
-        })?;
-    let v: Value = serde_json::from_str(&resp.into_string().map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())?;
-    Ok(outcome_from(&v["message"], ctx))
+                set.model(),
+                set.model()
+            )
+        } else if e.starts_with("Can't reach") {
+            "Ollama isn't running".to_string()
+        } else {
+            e
+        }
+    })?;
+    Ok(v["message"].clone())
+}
+
+/// OpenAI-kompatibel: OpenAI, Groq, OpenRouter, LM Studio, …
+fn ask_openai(set: &AssistantSettings, system: &str, text: &str) -> Result<Value, String> {
+    let body = json!({
+        "model": set.model(),
+        "messages": [{ "role": "system", "content": system }, { "role": "user", "content": text }],
+        "tools": tools(),
+        "tool_choice": "auto",
+        "temperature": 0,
+        "max_tokens": 300
+    });
+    let key = set.api_key();
+    let headers: Vec<(&str, String)> = if key.is_empty() {
+        vec![]
+    } else {
+        vec![("Authorization", format!("Bearer {key}"))]
+    };
+    let v = post(
+        &format!("{}/chat/completions", set.base_url()),
+        &headers,
+        &body,
+    )?;
+    Ok(v["choices"][0]["message"].clone())
+}
+
+/// Anthropic Messages API; Antwort in dieselbe Form wie bei Ollama bringen.
+fn ask_anthropic(set: &AssistantSettings, system: &str, text: &str) -> Result<Value, String> {
+    let tools: Vec<Value> = tools()
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|t| {
+            let f = &t["function"];
+            json!({ "name": f["name"], "description": f["description"], "input_schema": f["parameters"] })
+        })
+        .collect();
+    let body = json!({
+        "model": set.model(),
+        "max_tokens": 300,
+        "temperature": 0,
+        "system": system,
+        "messages": [{ "role": "user", "content": text }],
+        "tools": tools
+    });
+    let headers = [
+        ("x-api-key", set.api_key()),
+        ("anthropic-version", "2023-06-01".to_string()),
+    ];
+    let v = post(&format!("{}/v1/messages", set.base_url()), &headers, &body)?;
+    Ok(from_anthropic(&v))
+}
+
+fn from_anthropic(v: &Value) -> Value {
+    let blocks = v["content"].as_array().cloned().unwrap_or_default();
+    let content: Vec<&str> = blocks
+        .iter()
+        .filter(|b| b["type"] == "text")
+        .filter_map(|b| b["text"].as_str())
+        .collect();
+    let calls: Vec<Value> = blocks
+        .iter()
+        .filter(|b| b["type"] == "tool_use")
+        .map(|b| json!({ "function": { "name": b["name"], "arguments": b["input"] } }))
+        .collect();
+    json!({ "content": content.join(" "), "tool_calls": calls })
+}
+
+/// "Hey Nova, next song" -> ("next song", true). Der Name darf vorne stehen, muss aber nicht.
+pub fn strip_name<'a>(text: &'a str, name: &str) -> (&'a str, bool) {
+    let lower = text.to_lowercase();
+    let name = name.trim().to_lowercase();
+    if name.is_empty() {
+        return (text, false);
+    }
+    for prefix in ["hey ", "hi ", "ok ", "okay ", "yo ", ""] {
+        let start = format!("{prefix}{name}");
+        if lower.starts_with(&start) {
+            let rest = &text[start.len()..];
+            // nur ganzes Wort ("Nova," ja, "Novak" nein)
+            if rest.chars().next().is_none_or(|c| !c.is_alphanumeric()) {
+                let rest =
+                    rest.trim_start_matches(|c: char| c.is_whitespace() || ",.!?:;-".contains(c));
+                return (rest, true);
+            }
+        }
+    }
+    (text, false)
 }
 
 /// Erst die festen Befehle, dann – falls verfügbar – der Assistent.
 /// Gibt (Befehle, Antwortsatz, ok) zurück.
 pub fn respond(text: &str, ctx: &Context) -> (Vec<Value>, String, bool) {
+    let set = settings::get();
+    let (text, named) = strip_name(text, &set.name);
+    if text.trim().is_empty() {
+        return (
+            vec![],
+            if named {
+                "Yes?".into()
+            } else {
+                "I didn't hear anything".into()
+            },
+            named,
+        );
+    }
     if let Some(o) = commands::interpret(text, ctx) {
         let ok = !o.commands.is_empty();
         return (o.commands, o.say, ok);
@@ -517,8 +667,14 @@ mod tests {
             ("media_control", json!({"action": "next"})),
             ("set_volume", json!({"target": "master", "percent": 30})),
             ("set_volume", json!({"target": "Spotify", "percent": 45})),
-            ("change_volume", json!({"target": "Discord", "direction": "up"})),
-            ("change_volume", json!({"target": "master", "direction": "down"})),
+            (
+                "change_volume",
+                json!({"target": "Discord", "direction": "up"}),
+            ),
+            (
+                "change_volume",
+                json!({"target": "master", "direction": "down"}),
+            ),
             ("set_mute", json!({"target": "master", "muted": true})),
             ("set_mute", json!({"target": "Discord", "muted": true})),
             ("set_mute", json!({"target": "microphone", "muted": true})),
@@ -534,8 +690,36 @@ mod tests {
         for (name, args) in calls {
             let p = phrase(name, &args, &c).unwrap();
             let o = commands::interpret(&p, &c);
-            assert!(o.is_some_and(|o| !o.commands.is_empty()), "{name} -> „{p}“ tut nichts");
+            assert!(
+                o.is_some_and(|o| !o.commands.is_empty()),
+                "{name} -> „{p}“ tut nichts"
+            );
         }
+    }
+
+    #[test]
+    fn names_and_anthropic() {
+        assert_eq!(
+            strip_name("Hey Nova, next song", "Nova"),
+            ("next song", true)
+        );
+        assert_eq!(strip_name("nova", "Nova"), ("", true));
+        assert_eq!(
+            strip_name("Novak is great", "Nova"),
+            ("Novak is great", false)
+        );
+        assert_eq!(strip_name("next song", "Nova"), ("next song", false));
+        let v = from_anthropic(&json!({ "content": [
+            { "type": "text", "text": "Sure." },
+            { "type": "tool_use", "name": "media_control", "input": { "action": "next" } }
+        ]}));
+        let o = outcome_from(&v, &ctx());
+        assert_eq!(actions(&o), ["media.next"]);
+        assert!(
+            is_local("http://127.0.0.1:1234/v1")
+                && is_local("http://localhost:1234")
+                && !is_local("https://api.openai.com/v1")
+        );
     }
 
     #[test]
@@ -582,7 +766,8 @@ mod tests {
 
     #[test]
     fn prompt_lists_names() {
-        let s = system_prompt(&ctx());
+        let s = system_prompt(&ctx(), "Nova");
+        assert!(s.starts_with("You are Nova"));
         assert!(
             s.contains("Spotify 80%") && s.contains("master 40%") && s.contains("Chill Abends")
         );
@@ -604,7 +789,12 @@ mod tests {
         ] {
             let t = Instant::now();
             match ask(q, &c) {
-                Ok(o) => println!("{q:?} ({} ms) -> {:?} | {}", t.elapsed().as_millis(), actions(&o), o.say),
+                Ok(o) => println!(
+                    "{q:?} ({} ms) -> {:?} | {}",
+                    t.elapsed().as_millis(),
+                    actions(&o),
+                    o.say
+                ),
                 Err(e) => println!("{q:?} -> ERROR {e}"),
             }
         }

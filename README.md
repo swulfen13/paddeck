@@ -1,160 +1,229 @@
-# PadDeck – turn your iPad into a Stream Deck for your PC
+<p align="center">
+  <img src="docs/logo.png" width="128" alt="PadDeck Logo">
+</p>
 
-PadDeck is a free, open-source Stream Deck alternative: an **iPad app** (Expo / React Native) talks over your Wi-Fi to a small **Windows companion** that controls your PC.
+<h1 align="center">PadDeck</h1>
 
-Build your own dashboard out of widgets – drag them around, resize them, put them on as many tabs as you like.
+<p align="center">
+  Dein iPad als Stream Deck für den Windows-PC – mit Mixer, Musik, Karaoke-Lyrics, Sprachbefehlen
+  und einem kleinen Assistenten, der auf deiner Taskleiste sitzt.
+</p>
 
-> 🇩🇪 **Deutsch?** Kurzanleitung ganz unten: [Auf Deutsch](#auf-deutsch).
-> The app UI is currently in German.
+<p align="center">
+  <a href="../../releases/latest"><b>⬇ Download (Windows-Installer)</b></a>
+  &nbsp;·&nbsp;
+  <a href="#in-english">English</a>
+</p>
 
-## What it can do
+![Das Deck auf dem iPad](docs/deck.png)
 
-| Area | Widgets |
+## Was kann es?
+
+- **Kein App Store nötig.** Das iPad öffnet PadDeck einfach in Safari – QR-Code scannen, fertig. Geht auch mit
+  jedem anderen Tablet oder Handy.
+- **Mixer.** Ein Regler pro App (Spotify, Discord, Spiel, Browser …) mit Live-Pegel, dazu Gesamtlautstärke,
+  Stummschalten, Ausgabe wechseln (Kopfhörer ↔ Lautsprecher) und Mikro wählen.
+- **Musik.** Was gerade läuft, mit Cover, Play/Pause/Skip und „Song liken“ – für Spotify, Browser und alles,
+  was Windows in seinem Medien-Fenster zeigt.
+- **Karaoke-Lyrics.** Der Songtext läuft mit, das gerade gesungene Wort leuchtet auf.
+- **Spotify-Playlists** direkt antippen und abspielen (optional, [Anleitung](#spotify-playlists-optional)).
+- **Tasten & Aktionen.** Jede Tastenkombi auf einen Knopf (Discord stumm/taub, Screenshot, `Strg+Shift+M` …),
+  virtuelle Desktops wechseln.
+- **Apps.** Offene Fenster in den Vordergrund holen, Programme und Spiele aus dem Startmenü starten.
+- **System.** CPU-Verlauf, RAM, Task-Manager mit „Beenden“, Sperren, Bildschirm aus, Energiesparen.
+- **Soundboard.** Sounds aus [Potato Clips](https://github.com/swulfen13/potato-clips) abspielen (optional).
+- **Alles Widgets.** Auf **Bearbeiten** tippen, dann verschieben, größer ziehen, neue Widgets und Tabs anlegen.
+- **Sprachbefehle.** `Strg+Alt+Leertaste` halten und z. B. *„next song“*, *„spotify to 40“* oder *„mute discord“* sagen.
+  Die Erkennung läuft **komplett auf deinem PC**, ohne Cloud und ohne Konto.
+- **Assistent mit Figur.** Ein kleiner Kerl sitzt auf deiner Taskleiste. Halt ihn gedrückt und sprich, er zeigt
+  in einer Sprechblase, was er gemacht hat. Vier Looks, eigener Name („Hey Nova, …“), auf Wunsch mit lokaler KI
+  für freie Sätze wie *„make discord quieter and play something chill“*.
+- **PC-Dashboard** im Browser am PC: QR-Code fürs iPad, Sprachbefehle eintippen, Assistent einstellen.
+
+<p align="center">
+  <img src="docs/buddy.png" width="560" alt="Der Assistent auf der Taskleiste">
+</p>
+
+## Installieren
+
+1. Neueste **`PadDeck-Setup-x.y.z.exe`** von der [Releases-Seite](../../releases/latest) laden und starten.
+   Es werden **keine Administratorrechte** gebraucht.
+2. Windows zeigt eventuell **„Der Computer wurde durch Windows geschützt“**, weil das Programm nicht signiert ist.
+   Dann auf **Weitere Informationen → Trotzdem ausführen** klicken.
+3. Nach der Installation öffnet sich das **PC-Dashboard** im Browser, mit einem **QR-Code**.
+4. Fragt Windows nach der **Firewall**: **Private Netzwerke** erlauben (sonst findet das iPad den PC nicht).
+
+PadDeck läuft danach im Hintergrund: unten rechts im **Infobereich** (neben der Uhr) ist das PadDeck-Symbol.
+Klick drauf öffnet das Dashboard, Rechtsklick zeigt *Figur ausblenden* und *Beenden*. Beim Installieren kannst
+du „Mit Windows starten“ anhaken, dann ist PadDeck immer da.
+
+> Lieber ohne Installation? **`PadDeck.exe`** aus dem Release laden und doppelklicken – geht genauso.
+
+## iPad verbinden
+
+1. iPad und PC müssen im **selben WLAN** sein.
+2. Den **QR-Code** aus dem PC-Dashboard mit der **iPad-Kamera** scannen. (Dashboard wieder öffnen:
+   Klick aufs PadDeck-Symbol neben der Uhr, oder im Browser `http://localhost:39871/pc`.)
+3. PadDeck öffnet sich in Safari und ist verbunden. Fertig.
+
+**Wie eine App:** In Safari **Teilen → Zum Home-Bildschirm**. Dann startet PadDeck im Vollbild und ist sofort
+verbunden.
+
+**Bildschirm bleibt an:** Das darf eine Webseite übers WLAN leider nicht selbst einschalten. Stell am iPad
+*Einstellungen → Anzeige & Helligkeit → Automatische Sperre → Nie*, solange du PadDeck benutzt.
+
+![Musik mit Karaoke-Lyrics](docs/musik.png)
+
+## Sprachbefehle
+
+Gesprochen wird **Englisch**. Beim ersten Mal lädt PadDeck das Sprachmodell (~140 MB), danach geht alles offline.
+
+| So sprichst du | |
 |---|---|
-| **Audio** | Mixer with a fader per app + live meters, single sliders / faders for one app, mute buttons, volume +/–, switch output device (headphones ↔ speakers), switch microphone, mute Windows mic |
-| **Music** | Now playing with album cover (Spotify, browsers, any app Windows shows in its media popup), play/pause/skip, like the current song in Spotify, **karaoke lyrics** that light up word by word, **your Spotify playlists** (optional, see below) |
-| **Apps** | Focus bar of open windows, start any program or game from the Start menu (search + favourites), single "launch this app" buttons |
-| **Keys** | Buttons for any key combo (`ctrl+shift+m`, `win+shift+s`, `f13` …) or actions, e.g. Discord mute/deafen, screenshot, virtual desktops |
-| **System** | CPU history, RAM, task manager with "end process", virtual desktops, lock / screen off / sleep / restart / shut down |
-| **Soundboard** | Plays sounds from [Potato Clips](#optional-soundboard-via-potato-clips) (optional) |
-| **Extras** | Clock, timer |
+| `Strg+Alt+Leertaste` **halten**, sprechen, loslassen | überall am PC, auch im Spiel |
+| `Strg+Alt+Leertaste` **kurz drücken** | hört zu, bis du still bist |
+| Die **Figur** auf der Taskleiste gedrückt halten | wie `Strg+Alt+Leertaste` |
+| Leiste **Sprachbefehl** auf dem iPad halten | nimmt übers PC-Mikro auf |
+| Im **PC-Dashboard** Leertaste halten oder Befehl eintippen | |
 
-Everything is a widget: tap **Bearbeiten** (edit), then move, resize, add, delete and configure widgets, and create, rename and reorder tabs. The layout is saved on the iPad.
-
-## Requirements
-
-- **Windows 10 or 11** PC
-- **iPad** (iPhone works too, but the layout is made for an iPad in landscape)
-- Both on the **same Wi-Fi / network**
-- On the PC: [Node.js](https://nodejs.org) (LTS) – only needed to start the app with Expo
-- On the iPad: **Expo Go** from the App Store
-
-## Quick start (about 5 minutes)
-
-### 1. Get the files
-
-Download this repository: **Code → Download ZIP** and unpack it (or `git clone https://github.com/swulfen13/paddeck.git`).
-
-### 2. Get the companion for your PC
-
-Download **`PadDeck-Companion.exe`** from the [latest release](https://github.com/swulfen13/paddeck/releases/latest) and put it into the unpacked folder (next to `start.bat`).
-
-> No Rust needed. If you prefer to build it yourself: install [Rust](https://rustup.rs) – `start.bat` then builds it automatically.
-
-### 3. Start everything
-
-Double-click **`start.bat`**. Two windows open:
-
-- **PadDeck Companion** – shows your **IP**, **port** and a **6-digit code**.
-  If Windows asks about the firewall, allow access for **private networks**.
-- **Expo** – installs the app packages the first time, then shows a **QR code**.
-
-### 4. Open the app on the iPad
-
-Open the **camera** on your iPad and scan the QR code – it opens in **Expo Go**.
-
-### 5. Connect
-
-Enter the **IP**, **port** and **code** from the companion window → **Verbinden**. Done!
-
-The iPad remembers the connection and reconnects automatically next time.
-
-## Optional: Spotify playlists
-
-Playing a playlist from the iPad uses Spotify's official Web API. You need **Spotify Premium** (Spotify's rule for developer apps) and about 2 minutes:
-
-1. On your PC open [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard) → **Create app**.
-2. Name and description: anything (e.g. "PadDeck").
-   Redirect URI: **`http://127.0.0.1:39872/callback`** → **Add**. Tick **Web API**, accept the terms, **Save**.
-3. Copy the **Client ID** of the new app.
-4. On the iPad, in the **Spotify-Playlists** widget (tab *Musik*), paste the Client ID → **Verbinden**.
-5. A browser opens on your PC → log in to Spotify → **Agree**. Your playlists appear on the iPad.
-
-The login is stored only on your PC (`spotify.json` next to the companion). It is valid for the token lifetime shown in your Spotify dashboard.
-
-Everything else (now playing, play/pause, like, lyrics) works **without** this setup.
-
-## Optional: soundboard via Potato Clips
-
-The soundboard widget controls [Potato Clips](https://github.com/swulfen13/potato-clips), a soundboard for Windows, through its built-in remote control. In Potato Clips, enable the remote control (*Fernbedienung*) in the settings. The companion finds it automatically.
-
-## Lyrics
-
-Lyrics come from [LRCLIB](https://lrclib.net), a free, community-run database of time-synced lyrics. The iPad loads them directly. Not every song is in there; songs with word-level timing light up word by word, others line by line. Use **– / +** in the widget if they run early or late.
-
-## Troubleshooting
-
-| Problem | Fix |
+| Sagen | Passiert |
 |---|---|
-| iPad can't connect | Same Wi-Fi? Allow the companion in the Windows firewall (*private networks*). Use the IP the companion marks with `<- diese aufs iPad`, not one marked *virtuell* (Hyper-V, VirtualBox, VPN adapters). |
-| "Falscher Verbindungscode" | Use the code from the companion window. To get a new code, delete `paddeck-token.txt` next to the companion. |
-| Expo Go says the project is incompatible | Update Expo Go from the App Store (this project uses Expo SDK 58). |
-| QR code doesn't open | iPad and PC must be in the same network. In the Expo window press `s` to switch the connection type, or start with `npx expo start --tunnel`. |
-| Music gets quiet with a Bluetooth headset | Windows switches Bluetooth headsets to "hands-free" mode when an app uses their microphone. Pick another microphone (widget *Mikrofon wählen*). |
-| Spotify: "Kein Spotify-Gerät aktiv" | Open Spotify on the PC once, then try again. |
-| Spotify: 403 | Premium needed, or your account isn't in the app's *User Management* (only for apps created by someone else). |
+| „next song“ / „previous song“ / „pause“ / „play“ | Musik steuern |
+| „volume up“ / „volume 30“ | Gesamtlautstärke |
+| „spotify to 40“ / „discord down“ / „mute discord“ | einzelne Apps |
+| „mute my mic“ | Windows-Mikro aus |
+| „open steam“ / „switch to chrome“ | App starten oder nach vorn holen |
+| „play my gaming playlist“ / „shuffle chill“ | Spotify-Playlist |
+| „like this song“ | Song in Spotify liken |
+| „take a screenshot“ / „lock the pc“ / „next desktop“ | System |
+| „play sound airhorn“ | Sound aus Potato Clips |
 
-## How it works
+Mit Namen geht's auch: *„Hey Nova, next song“*. Herunterfahren, Neustarten und Programme beenden gehen
+**absichtlich nicht** per Stimme.
+
+## Der Assistent
+
+![PC-Dashboard](docs/dashboard.png)
+
+Im PC-Dashboard (`http://localhost:39871/pc`, oder Rechtsklick auf die Figur) stellst du ein:
+
+- **Aussehen:** Blob, Robo, Kitty oder Orb, dazu eine Farbe.
+- **Name:** gleichzeitig das Wort zum Aktivieren („Hey Nova, …“). Optional und experimentell: **dauerhaft auf
+  den Namen hören** – dann bleibt das PC-Mikro an und jeder Satz wird lokal geprüft (kostet etwas CPU, während du
+  redest).
+- **Taskleiste:** Figur an/aus, links, Mitte oder rechts. Bei Spielen und Videos im Vollbild versteckt sie sich.
+- **Wer denkt mit?** Für freie Sätze und Fragen (*„it's way too loud“*, *„what song is this?“*):
+  - **Lokal mit [Ollama](https://ollama.com)** (empfohlen, nichts verlässt deinen PC): Ollama installieren, dann im
+    Terminal `ollama pull qwen3.5:4b`.
+  - **OpenAI-kompatibel** (OpenAI, Groq, OpenRouter, LM Studio) oder **Anthropic** mit eigenem API-Schlüssel.
+    Der Schlüssel wird für dein Windows-Konto verschlüsselt gespeichert und nie ans iPad geschickt.
+
+Feste Befehle wie „next song“ laufen immer sofort und ohne KI. Nur wenn keiner passt, fragt PadDeck das Modell –
+und das darf nur PadDeck-Aktionen auslösen, also nichts, was die festen Befehle nicht auch können.
+
+## Spotify-Playlists (optional)
+
+Playlists vom iPad aus starten geht über die offizielle Spotify-Schnittstelle. Dafür brauchst du **Spotify
+Premium** (Regel von Spotify) und einmalig zwei Minuten:
+
+1. Am PC [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard) öffnen → **Create app**.
+2. Name und Beschreibung: egal (z. B. „PadDeck“).
+   Redirect URI: **`http://127.0.0.1:39872/callback`** → **Add**. **Web API** anhaken, Bedingungen akzeptieren,
+   **Save**.
+3. Die **Client ID** der neuen App kopieren.
+4. Auf dem iPad im Widget **Spotify-Playlists** (Tab *Musik*) die Client ID einfügen → **Verbinden**.
+5. Am PC öffnet sich der Browser → bei Spotify anmelden → **Zustimmen**. Die Playlists erscheinen auf dem iPad.
+
+Alles andere (läuft gerade, Play/Pause, Liken, Lyrics) geht **ohne** diese Einrichtung.
+
+## Soundboard mit Potato Clips (optional)
+
+Das Soundboard-Widget steuert [Potato Clips](https://github.com/swulfen13/potato-clips). In Potato Clips unter
+*Einstellungen → Fernbedienung* einschalten – PadDeck findet es dann von selbst.
+
+## Probleme?
+
+| Problem | Lösung |
+|---|---|
+| iPad findet den PC nicht | Gleiches WLAN? In der Windows-Firewall PadDeck für **private Netzwerke** erlauben. Den QR-Code aus dem Dashboard nehmen; Adressen von VPN, Hyper-V oder VirtualBox gehen nicht. |
+| „Falscher Verbindungscode“ | Den Code aus dem PC-Dashboard nehmen. Neuen Code: `paddeck-token.txt` im PadDeck-Ordner löschen und PadDeck neu starten. |
+| Figur ist weg | Klick aufs PadDeck-Symbol neben der Uhr → *Figur zeigen*. Braucht WebView2 (in Windows 10/11 normalerweise drin). |
+| `Strg+Alt+Leertaste` geht nicht | Ein anderes Programm benutzt die Kombi schon. Dann die Figur oder das iPad zum Sprechen nehmen. Läuft ein Spiel als Administrator, PadDeck auch als Administrator starten. |
+| Sprachbefehle verstehen mich schlecht | Im Dashboard steht, welches Mikro benutzt wird – das Windows-Standardmikro. Nah ran und Englisch sprechen. |
+| Musik wird leise mit Bluetooth-Headset | Windows schaltet das Headset in den „Freisprech“-Modus, wenn sein Mikro benutzt wird. Anderes Mikro wählen (Widget *Mikrofon wählen*). |
+| Display geht aus | Siehe *Bildschirm bleibt an* oben. |
+| Spotify: „Kein Spotify-Gerät aktiv“ | Spotify am PC einmal öffnen, dann nochmal. |
+| Etwas anderes | PadDeck mit `PadDeck.exe --console` starten, dann siehst du, was passiert. Gerne ein [Issue](../../issues) aufmachen. |
+
+## Sicherheit & Privatsphäre
+
+- Das iPad muss den 6-stelligen Code kennen, sonst passiert nichts.
+- Die Verbindung im WLAN ist **nicht verschlüsselt**. PadDeck nur in Netzen benutzen, denen du vertraust, und den
+  Port nicht ins Internet freigeben.
+- Das PC-Dashboard und die Assistent-Einstellungen gehen **nur am PC selbst**, nie vom iPad oder aus dem Netz.
+- Sprache wird nur aufgenommen, wenn du drückst (oder „auf den Namen hören“ an ist), im Speicher verarbeitet und
+  nirgends gespeichert. Keine Konten, kein Tracking.
+
+---
+
+## Für Entwickler
 
 ```
-iPad (Expo app)  ──  WebSocket over your LAN (JSON)  ──  PadDeck Companion (Windows, Rust)
-  widgets, layout editor, lyrics                            audio sessions (WASAPI), media (SMTC),
-                                                            windows & keys (Win32), system stats,
-                                                            Start menu launcher, Spotify Web API,
-                                                            Potato Clips bridge
+iPad / Browser                             PadDeck (Windows, Rust) – ein Port: 39871
+  Web-App (Expo / React Native Web)  ──►   HTTP: liefert die Web-App aus (steckt in der EXE)
+  Widgets, Layout-Editor, Lyrics     ◄──►  WebSocket: Audio (WASAPI), Medien (SMTC), Fenster & Tasten (Win32),
+                                           System, Startmenü, Spotify, Potato Clips, Sprache (whisper.cpp),
+                                           Assistent (Ollama / OpenAI-kompatibel / Anthropic)
+  Figur auf der Taskleiste (WebView2) ◄──► dieselbe WebSocket-Verbindung
 ```
 
-- **`app/`** – the iPad app (Expo SDK 58, TypeScript). Widgets live in `app/src/widgets/`.
-- **`companion/`** – the Windows companion (Rust). One file per area: `system.rs` (audio, windows, keys), `media.rs`, `stats.rs`, `launcher.rs`, `spotify.rs`, `potato.rs`.
-- **`docs/PROTOCOL.md`** – all messages between app and companion.
+- **`app/`** – Dashboard (Expo SDK 58, TypeScript). Läuft als Web-App in der Companion und als native App in
+  Expo Go. Widgets in `app/src/widgets/`, PC-Dashboard in `app/src/PcScreen.tsx`, Figur in `app/public/buddy.html`.
+- **`companion/`** – das Windows-Programm (Rust), eine Datei pro Bereich (siehe `companion/README.md`).
+- **`docs/PROTOCOL.md`** – alle Nachrichten zwischen App und Companion.
+- **`packaging/installer.iss`** – der Installer (Inno Setup). Ein Tag `v*` baut Installer + EXE und legt ein
+  Release an.
 
-### Security
-
-- The companion only answers clients that send the 6-digit code.
-- Traffic is **not encrypted** (plain WebSocket inside your local network). Only use PadDeck in networks you trust, and don't forward the port to the internet.
-- The companion can press keys, start programs and end processes on your PC – that's the point – so keep the code to yourself.
-
-## Build from source
+### Selbst bauen
 
 ```powershell
-# Companion (needs Rust: https://rustup.rs)
-cd companion
-cargo run --release
-
-# App
+# 1. Web-App (Node.js LTS: https://nodejs.org)
 cd app
 npm install
-npx expo start
+npx expo export --platform web     # -> app/dist, wird in die EXE eingebaut
+
+# 2. Companion (Rust: https://rustup.rs)
+cd ../companion
+cargo run --release                          # nur Deck
+cargo run --release --features voice,buddy   # mit Sprache, Figur und Tray (braucht CMake + LLVM/Clang)
 ```
 
-Checks: `cargo test`, `cargo clippy` (companion) and `npx tsc --noEmit`, `npx expo lint` (app).
+Prüfen: `cargo test`, `cargo clippy` (Companion) und `npx tsc --noEmit`, `npx expo lint` (App).
+Native App zum Entwickeln: Expo Go aufs iPad, `start.bat` ausführen, QR-Code aus dem Expo-Fenster scannen.
 
-## Roadmap
+### Ideen
 
-- Pairing via QR code and automatic discovery (needs an Expo dev build)
-- Auto-switch tabs when a game or app is in focus
-- Macros (several actions on one button)
-- English UI
-- App Store / TestFlight build
+HTTPS im WLAN (dann bleibt das Display an und das iPad-Mikro geht), Tabs automatisch wechseln je nach Spiel,
+Makros, Antworten mit Stimme, englische Oberfläche. Pull Requests willkommen!
 
-Ideas and pull requests are welcome!
-
-## License
+## Lizenz
 
 [MIT](LICENSE)
 
 ---
 
-## Auf Deutsch
+## In English
 
-PadDeck macht dein iPad zum Stream Deck für deinen Windows-PC: Mixer, Musik mit Karaoke-Lyrics, Spotify-Playlists, Tastenkombis, Task-Manager, Programme starten – alles als Widgets, die du selbst anordnest.
+PadDeck turns your iPad into a Stream Deck for your Windows PC – right in Safari, no app store. Mixer per app,
+now playing with karaoke lyrics, Spotify playlists, key combos, task manager, app launcher, local voice commands
+(*"next song"*, *"spotify to 40"*) and a little assistant character that sits on your taskbar.
 
-**So startest du:**
+1. Download **`PadDeck-Setup-x.y.z.exe`** from the [latest release](../../releases/latest) and run it (no admin
+   needed; SmartScreen: *More info → Run anyway*). Allow the firewall prompt for **private networks**.
+2. The PC dashboard opens with a **QR code** – scan it with your iPad's camera. Done.
+3. Tip: Safari **Share → Add to Home Screen**.
 
-1. Repo als ZIP herunterladen und entpacken.
-2. **`PadDeck-Companion.exe`** aus dem [neuesten Release](https://github.com/swulfen13/paddeck/releases/latest) in den Ordner legen.
-3. [Node.js](https://nodejs.org) installieren (falls noch nicht da) und **`start.bat`** doppelklicken. Fragt Windows nach der Firewall: *Private Netzwerke* erlauben.
-4. Auf dem iPad **Expo Go** aus dem App Store installieren und den QR-Code mit der Kamera scannen.
-5. **IP, Port und Code** aus dem Companion-Fenster eingeben → **Verbinden**.
-
-Spotify-Playlists und Soundboard sind optional – Anleitung siehe oben ([Spotify](#optional-spotify-playlists), [Potato Clips](#optional-soundboard-via-potato-clips)).
+Voice: hold **Ctrl+Alt+Space** (or the character on the taskbar) and speak English. Recognition runs locally
+(whisper.cpp). For free sentences and questions, install [Ollama](https://ollama.com) and run
+`ollama pull qwen3.5:4b`, or add an OpenAI-compatible / Anthropic API key in the dashboard. The app UI is in
+German for now.

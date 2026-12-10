@@ -77,6 +77,62 @@ export type SpotifyState = {
 
 export type LaunchItem = { id: string; name: string; folder: string };
 
+export type VoiceStatus =
+  | 'off'
+  | 'needsModel'
+  | 'downloading'
+  | 'loading'
+  | 'idle'
+  | 'listening'
+  | 'thinking'
+  | 'error';
+
+/** Sprachsteuerung in der Companion */
+export type VoiceState = {
+  /** false = Companion ohne Sprachsteuerung gebaut */
+  available: boolean;
+  status: VoiceStatus;
+  progress: number | null;
+  /** zuletzt erkannter Satz */
+  heard: string | null;
+  /** was daraufhin passiert ist */
+  say: string | null;
+  ok: boolean | null;
+  hotkey: string | null;
+  mic: string | null;
+  error: string | null;
+  /** Modell des lokalen Assistenten (Ollama), wenn er bereit ist */
+  assistant?: string | null;
+  /** Ollama läuft, Modell fehlt: dieser Befehl lädt es */
+  assistantHint?: string | null;
+  /** hört dauerhaft auf den Namen */
+  wake?: boolean;
+};
+
+/** Einstellungen des Assistenten (ohne API-Schlüssel) */
+export type AssistantSettings = {
+  name: string;
+  look: string;
+  color: string;
+  buddy: boolean;
+  position: 'left' | 'center' | 'right';
+  wake: boolean;
+  provider: 'ollama' | 'openai' | 'anthropic';
+  model: string;
+  defaultModel: string;
+  baseUrl: string;
+  defaultBaseUrl: string;
+  hasKey: boolean;
+  looks: string[];
+};
+
+/** Änderungen (nur am PC selbst erlaubt). apiKey: neuer Schlüssel, "-" = löschen */
+export type AssistantSettingsPatch = Partial<
+  Pick<AssistantSettings, 'name' | 'look' | 'color' | 'buddy' | 'position' | 'wake' | 'provider' | 'model' | 'baseUrl'>
+> & { apiKey?: string };
+
+export type ConnectedDevice = { addr: string; name: string };
+
 export type ServerMsg =
   | { type: 'welcome'; pc: string; version: string }
   | { type: 'error'; message: string }
@@ -87,7 +143,10 @@ export type ServerMsg =
   | { type: 'launcher'; items: LaunchItem[] }
   | ({ type: 'soundboard' } & SoundboardState)
   | { type: 'cover'; key: string; mime: string | null; data: string | null }
-  | ({ type: 'spotify' } & SpotifyState);
+  | ({ type: 'spotify' } & SpotifyState)
+  | ({ type: 'voice' } & VoiceState)
+  | { type: 'clients'; devices: ConnectedDevice[] }
+  | ({ type: 'assistantSettings' } & AssistantSettings);
 
 /** Ein Befehl ans Companion. `target` ist "master" oder eine App-ID wie "spotify". */
 export type Command =
@@ -107,6 +166,9 @@ export type Command =
   | { action: 'soundboard.play'; target: string }
   | { action: 'soundboard.stop' | 'soundboard.random' | 'soundboard.clip' | 'soundboard.voiceToggle' }
   | { action: 'app.launch'; target: string }
+  | { action: 'voice.listen' | 'voice.hold' | 'voice.release' | 'voice.download' }
+  | { action: 'voice.text'; target: string }
+  | { action: 'assistant.settings'; settings: AssistantSettingsPatch }
   | { action: 'power.lock' | 'power.monitorOff' | 'power.sleep' | 'power.restart' | 'power.shutdown' };
 
 export type ClientMsg = { type: 'hello'; token: string; device?: string } | ({ type: 'cmd' } & Command);

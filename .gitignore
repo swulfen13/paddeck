@@ -7,6 +7,8 @@ dist/
 # Personal companion data – never commit these
 paddeck-token.txt
 spotify.json
+assistant.json
+models/
 
 # OS files
 .DS_Store

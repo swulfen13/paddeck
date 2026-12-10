@@ -20,6 +20,7 @@ import { SPECS, WIDGET_ORDER, WidgetSpec } from './specs';
 import { PlaylistButtonWidget, PlaylistsWidget } from './spotify';
 import { MonitorWidget, ProcessesWidget } from './system';
 import { ClockWidget, TimerWidget } from './time';
+import { VoiceWidget } from './voice';
 import { WidgetProps } from './types';
 
 const COMPONENTS: Record<WidgetType, ComponentType<WidgetProps>> = {
@@ -49,6 +50,7 @@ const COMPONENTS: Record<WidgetType, ComponentType<WidgetProps>> = {
   clock: ClockWidget,
   timer: TimerWidget,
   cpuMini: CpuMiniWidget,
+  voice: VoiceWidget,
 };
 
 export const WIDGETS = Object.fromEntries(

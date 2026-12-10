@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { ConnectionSettings, DEFAULT_PORT } from './settings';
+import { ConnectionSettings, DEFAULT_PORT, webOrigin } from './settings';
 import { colors, radius } from './theme';
 
 type Props = {
@@ -11,8 +11,10 @@ type Props = {
 };
 
 export function ConnectScreen({ initial, error, onConnect }: Props) {
-  const [host, setHost] = useState(initial?.host ?? '');
-  const [port, setPort] = useState(String(initial?.port ?? DEFAULT_PORT));
+  // Im Browser kommt die Seite von der Companion: Adresse steht fest, nur der Code fehlt.
+  const [web] = useState(webOrigin);
+  const [host, setHost] = useState(web?.host ?? initial?.host ?? '');
+  const [port, setPort] = useState(String(web?.port ?? initial?.port ?? DEFAULT_PORT));
   const [token, setToken] = useState(initial?.token ?? '');
 
   const valid = host.trim().length > 0 && /^\d{6}$/.test(token.trim()) && Number(port) > 0;
@@ -21,25 +23,31 @@ export function ConnectScreen({ initial, error, onConnect }: Props) {
     <View style={styles.root}>
       <View style={styles.card}>
         <Text style={styles.title}>PadDeck verbinden</Text>
-        <Text style={styles.hint}>Starte die Companion-App auf dem PC. Dort stehen IP, Port und Code.</Text>
+        <Text style={styles.hint}>
+          {web
+            ? 'Gib den 6-stelligen Code aus dem Companion-Fenster auf dem PC ein.'
+            : 'Starte die Companion-App auf dem PC. Dort stehen IP, Port und Code.'}
+        </Text>
 
-        <View style={styles.row}>
-          <Field label="IP-Adresse" style={{ flex: 3 }}>
-            <TextInput
-              value={host}
-              onChangeText={setHost}
-              placeholder="192.168.0.42"
-              placeholderTextColor={colors.textMute}
-              keyboardType="numbers-and-punctuation"
-              autoCapitalize="none"
-              autoCorrect={false}
-              style={styles.input}
-            />
-          </Field>
-          <Field label="Port" style={{ flex: 1 }}>
-            <TextInput value={port} onChangeText={setPort} keyboardType="number-pad" style={styles.input} />
-          </Field>
-        </View>
+        {!web ? (
+          <View style={styles.row}>
+            <Field label="IP-Adresse" style={{ flex: 3 }}>
+              <TextInput
+                value={host}
+                onChangeText={setHost}
+                placeholder="192.168.0.42"
+                placeholderTextColor={colors.textMute}
+                keyboardType="numbers-and-punctuation"
+                autoCapitalize="none"
+                autoCorrect={false}
+                style={styles.input}
+              />
+            </Field>
+            <Field label="Port" style={{ flex: 1 }}>
+              <TextInput value={port} onChangeText={setPort} keyboardType="number-pad" style={styles.input} />
+            </Field>
+          </View>
+        ) : null}
 
         <Field label="Code (6 Ziffern)">
           <TextInput

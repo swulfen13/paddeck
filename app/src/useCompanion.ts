@@ -9,7 +9,10 @@ import {
   MediaState,
   SoundboardState,
   SpotifyState,
+  AssistantSettings,
+  ConnectedDevice,
   Stats,
+  VoiceState,
   WindowsState,
   parseServerMsg,
 } from './protocol';
@@ -33,6 +36,9 @@ type CompanionState = {
   launcher: LaunchItem[];
   soundboard: SoundboardState | null;
   spotify: SpotifyState | null;
+  voice: VoiceState | null;
+  devices: ConnectedDevice[];
+  assistantSettings: AssistantSettings | null;
   error: string | null;
 };
 
@@ -43,7 +49,7 @@ const RETRY_MIN_MS = 1000;
 const RETRY_MAX_MS = 5000;
 
 /** Hält die WebSocket-Verbindung zum PC und verbindet bei Abbruch neu. */
-export function useCompanion(settings: ConnectionSettings) {
+export function useCompanion(settings: ConnectionSettings, device = 'iPad') {
   const [state, setState] = useState<CompanionState>({
     status: 'connecting',
     pcName: null,
@@ -57,6 +63,9 @@ export function useCompanion(settings: ConnectionSettings) {
     launcher: [],
     soundboard: null,
     spotify: null,
+    voice: null,
+    devices: [],
+    assistantSettings: null,
     error: null,
   });
   const ws = useRef<WebSocket | null>(null);
@@ -74,7 +83,7 @@ export function useCompanion(settings: ConnectionSettings) {
       let rejected = false;
 
       socket.onopen = () => {
-        const hello: ClientMsg = { type: 'hello', token: settings.token, device: 'iPad' };
+        const hello: ClientMsg = { type: 'hello', token: settings.token, device };
         socket.send(JSON.stringify(hello));
         welcomeTimer = setTimeout(() => socket.close(), WELCOME_TIMEOUT_MS);
       };
@@ -116,6 +125,28 @@ export function useCompanion(settings: ConnectionSettings) {
         } else if (msg.type === 'soundboard') {
           const { available, hint, sounds, voice, recording } = msg;
           setState((s) => ({ ...s, soundboard: { available, hint, sounds, voice, recording } }));
+        } else if (msg.type === 'voice') {
+          const v: VoiceState = {
+            available: msg.available,
+            status: msg.status,
+            progress: msg.progress ?? null,
+            heard: msg.heard ?? null,
+            say: msg.say ?? null,
+            ok: msg.ok ?? null,
+            hotkey: msg.hotkey ?? null,
+            mic: msg.mic ?? null,
+            error: msg.error ?? null,
+            assistant: msg.assistant ?? null,
+            assistantHint: msg.assistantHint ?? null,
+            wake: msg.wake ?? false,
+          };
+          setState((s) => ({ ...s, voice: v }));
+        } else if (msg.type === 'assistantSettings') {
+          const { type: _t, ...rest } = msg;
+          setState((s) => ({ ...s, assistantSettings: rest }));
+        } else if (msg.type === 'clients') {
+          const devices = msg.devices;
+          setState((s) => ({ ...s, devices }));
         } else if (msg.type === 'error') {
           rejected = true;
           setState((s) => ({ ...s, status: 'rejected', error: msg.message }));
@@ -155,7 +186,7 @@ export function useCompanion(settings: ConnectionSettings) {
       ws.current?.close();
       ws.current = null;
     };
-  }, [settings.host, settings.port, settings.token]);
+  }, [settings.host, settings.port, settings.token, device]);
 
   const send = useCallback((cmd: Command) => {
     const socket = ws.current;
@@ -167,5 +198,15 @@ export function useCompanion(settings: ConnectionSettings) {
     return false;
   }, []);
 
-  return { ...state, send };
+  /** Sprachaufnahme (16 kHz mono PCM16) an die Companion schicken */
+  const sendAudio = useCallback((pcm: ArrayBuffer) => {
+    const socket = ws.current;
+    if (socket && socket.readyState === WebSocket.OPEN) {
+      socket.send(pcm);
+      return true;
+    }
+    return false;
+  }, []);
+
+  return { ...state, send, sendAudio };
 }

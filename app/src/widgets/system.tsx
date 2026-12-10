@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
-import { Alert, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { useDeck } from '../DeckContext';
+import { useDialog } from '../dialog';
 import { ProcGroup } from '../protocol';
 import { colors } from '../theme';
 import { Card, EmptyNote, pressedStyle } from '../ui';
@@ -71,6 +72,7 @@ type SortBy = 'cpu' | 'memory';
 /** Prozessliste wie im Task-Manager, mit Beenden. */
 export function ProcessesWidget({ width }: WidgetProps) {
   const { stats, press } = useDeck();
+  const dialog = useDialog();
   const [sortBy, setSortBy] = useState<SortBy>('cpu');
   const narrow = width < 420;
 
@@ -81,7 +83,7 @@ export function ProcessesWidget({ width }: WidgetProps) {
   }, [stats, sortBy]);
 
   const confirmKill = (p: ProcGroup) => {
-    Alert.alert(
+    dialog.alert(
       `${p.name} beenden?`,
       p.count > 1
         ? `Alle ${p.count} Prozesse von ${p.name} werden sofort beendet. Nicht gespeicherte Arbeit geht verloren.`

@@ -14,6 +14,7 @@ export function canUseDeviceMic(): boolean {
 
 const TARGET_RATE = 16000;
 const MAX_MS = 7000;
+const MAX_HELD_MS = 15000;
 const WAIT_FOR_SPEECH_MS = 4000;
 const END_SILENCE_MS = 800;
 
@@ -25,7 +26,11 @@ export type Recording = {
 };
 
 /** Nimmt auf, bis nach dem Sprechen kurz Ruhe ist (oder `stop()` kommt). */
-export async function recordCommand(onLevel?: (level: number) => void): Promise<Recording> {
+export async function recordCommand(
+  onLevel?: (level: number) => void,
+  /** true solange der Knopf gehalten wird: dann zählt nur das Loslassen (Push-to-Talk) */
+  isHeld: () => boolean = () => false,
+): Promise<Recording> {
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
   });
@@ -62,9 +67,10 @@ export async function recordCommand(onLevel?: (level: number) => void): Promise<
       lastLoud = now;
       if (!speechAt) speechAt = now;
     }
-    const doneTalking = speechAt && now - lastLoud >= END_SILENCE_MS;
-    const nothing = !speechAt && elapsed >= WAIT_FOR_SPEECH_MS;
-    if (doneTalking || nothing || elapsed >= MAX_MS) stop();
+    const held = isHeld();
+    const doneTalking = !held && speechAt && now - lastLoud >= END_SILENCE_MS;
+    const nothing = !held && !speechAt && elapsed >= WAIT_FOR_SPEECH_MS;
+    if (doneTalking || nothing || elapsed >= (held ? MAX_HELD_MS : MAX_MS)) stop();
   };
   source.connect(proc);
   proc.connect(ctx.destination);

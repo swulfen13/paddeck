@@ -67,9 +67,9 @@ PadDeck understands short English commands. Speech recognition runs **completely
 
 Three ways to talk:
 
-- **Hotkey** – press **Ctrl+Alt+V** anywhere on the PC and speak into your PC mic.
-- **Voice widget on the iPad** – add the *Sprachbefehl* widget and tap it. On the iPad (plain `http://`) Safari doesn't allow the microphone, so the companion listens with the **PC mic** instead.
-- **PC dashboard** – open **http://localhost:39871/pc** on the PC: mic button (uses the browser mic), a text box to type commands, recent results, plus the QR code for the iPad.
+- **Hotkey** – **hold Ctrl+Alt+V** anywhere on the PC, speak, let go (push-to-talk). A short press instead listens hands-free until you stop talking.
+- **Voice widget on the iPad** – it's in the default deck (or add *Sprachbefehl*): hold it while you speak, or tap it once for hands-free. On the iPad (plain `http://`) Safari doesn't allow the microphone, so the companion listens with the **PC mic** instead.
+- **PC dashboard** – open **http://localhost:39871/pc** on the PC: mic button and the space bar as push-to-talk (uses the browser mic), a text box to type commands, recent results, plus the QR code for the iPad.
 
 Examples: `next song` · `pause` · `play` · `volume up` · `volume 30` · `spotify to 50 percent` · `mute discord` · `mute my mic` · `open discord` · `switch to chrome` · `play my gaming playlist` · `shuffle chill` · `like this song` · `take a screenshot` · `lock the pc` · `next desktop` · `play sound airhorn` (soundboard).
 
@@ -163,6 +163,6 @@ PadDeck macht dein iPad zum Stream Deck für deinen Windows-PC – direkt im Bro
 
 Tipp: In Safari **Teilen → Zum Home-Bildschirm** – dann startet PadDeck wie eine App im Vollbild. Damit das Display an bleibt: *Einstellungen → Anzeige & Helligkeit → Automatische Sperre → Nie*.
 
-**Sprachbefehle (Englisch):** Am PC **Strg+Alt+V** drücken und z. B. *„next song“*, *„spotify to 40“* oder *„open discord“* sagen – oder auf dem iPad das Widget *Sprachbefehl* antippen (nimmt dann übers PC-Mikro auf). Die Erkennung läuft komplett lokal auf deinem PC; das Sprachmodell (~140 MB) lädt beim ersten Mal. Am PC gibt es dazu ein Dashboard: **http://localhost:39871/pc** (QR-Code fürs iPad, Mikro-Knopf, Befehle eintippen).
+**Sprachbefehle (Englisch):** Am PC **Strg+Alt+V** gedrückt halten, sprechen, loslassen (Push-to-Talk) – z. B. *„next song“*, *„spotify to 40“* oder *„open discord“* sagen – oder auf dem iPad die Leiste *Sprachbefehl* halten (nimmt dann übers PC-Mikro auf). Kurz tippen statt halten = freihändig, hört auf, wenn du still bist. Die Erkennung läuft komplett lokal auf deinem PC; das Sprachmodell (~140 MB) lädt beim ersten Mal. Am PC gibt es dazu ein Dashboard: **http://localhost:39871/pc** (QR-Code fürs iPad, Mikro-Knopf, Befehle eintippen).
 
 Spotify-Playlists und Soundboard sind optional – Anleitung siehe oben ([Spotify](#optional-spotify-playlists), [Potato Clips](#optional-soundboard-via-potato-clips)).

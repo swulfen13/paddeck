@@ -12,6 +12,11 @@
 
 #![cfg_attr(not(feature = "voice"), allow(dead_code))]
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Sender;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
 use serde::Serialize;
 use serde_json::Value;
 
@@ -20,6 +25,64 @@ use crate::commands::Context;
 pub const HOTKEY_LABEL: &str = "Strg+Alt+V";
 /// Höchstens so viel Audio vom Gerät annehmen (15 s bei 16 kHz)
 pub const MAX_CLIENT_SAMPLES: usize = 16_000 * 15;
+
+/// Push-to-Talk: gedrückt halten = aufnehmen bis zum Loslassen,
+/// kurz tippen = aufnehmen bis nach dem Sprechen kurz Ruhe ist.
+pub struct Ptt {
+    /// Taste/Knopf wird gerade gehalten
+    pub held: AtomicBool,
+    /// Aufnahme jetzt beenden
+    pub stop: AtomicBool,
+    /// PC-Mikro nimmt gerade auf
+    pub recording: AtomicBool,
+    pressed: Mutex<Option<Instant>>,
+}
+
+/// Kürzer gedrückt = "Tippen", länger = "Halten"
+const TAP: Duration = Duration::from_millis(350);
+
+pub static PTT: Ptt = Ptt {
+    held: AtomicBool::new(false),
+    stop: AtomicBool::new(false),
+    recording: AtomicBool::new(false),
+    pressed: Mutex::new(None),
+};
+
+impl Ptt {
+    /// Knopf/Taste runter. Läuft schon eine Aufnahme, beendet das sie.
+    pub fn press(&self, tx: &Sender<VoiceCmd>) {
+        if self.recording.load(Ordering::SeqCst) {
+            self.stop.store(true, Ordering::SeqCst);
+            return;
+        }
+        self.stop.store(false, Ordering::SeqCst);
+        self.held.store(true, Ordering::SeqCst);
+        *self.pressed.lock().unwrap() = Some(Instant::now());
+        let _ = tx.send(VoiceCmd::Listen);
+    }
+
+    /// Knopf/Taste losgelassen: nach langem Halten Aufnahme beenden,
+    /// nach kurzem Tippen weiter zuhören bis Ruhe ist.
+    pub fn release(&self) {
+        let held_long = self
+            .pressed
+            .lock()
+            .unwrap()
+            .take()
+            .is_some_and(|t| t.elapsed() >= TAP);
+        self.held.store(false, Ordering::SeqCst);
+        if held_long {
+            self.stop.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Einmal antippen (alter Knopf ohne Halten): an/aus
+    pub fn toggle(&self, tx: &Sender<VoiceCmd>) {
+        self.press(tx);
+        self.held.store(false, Ordering::SeqCst);
+        *self.pressed.lock().unwrap() = None;
+    }
+}
 
 #[derive(Debug)]
 pub enum VoiceCmd {
@@ -84,7 +147,7 @@ pub fn act(text: &str, hooks: &Hooks) -> (bool, String) {
 }
 
 #[cfg(not(feature = "voice"))]
-pub fn spawn(hooks: Hooks) -> std::sync::mpsc::Sender<VoiceCmd> {
+pub fn spawn(hooks: Hooks) -> Sender<VoiceCmd> {
     let (tx, rx) = std::sync::mpsc::channel::<VoiceCmd>();
     std::thread::spawn(move || {
         hooks.send(&VoiceState {
@@ -107,9 +170,8 @@ pub use engine::spawn;
 mod engine {
     use std::path::PathBuf;
     use std::process::Command;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::Ordering;
     use std::sync::mpsc::{self, Receiver, Sender};
-    use std::sync::Arc;
     use std::time::{Duration, Instant};
 
     use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
@@ -144,9 +206,6 @@ mod engine {
         hooks: Hooks,
         state: VoiceState,
         ctx: Option<WhisperContext>,
-        /// Hotkey während einer Aufnahme = Aufnahme beenden
-        recording: Arc<AtomicBool>,
-        stop: Arc<AtomicBool>,
     }
 
     impl Engine {
@@ -342,9 +401,7 @@ mod engine {
     pub fn spawn(hooks: Hooks) -> Sender<VoiceCmd> {
         whisper_rs::install_logging_hooks(); // whisper.cpp-Ausgaben nicht in die Konsole kippen
         let (tx, rx) = mpsc::channel::<VoiceCmd>();
-        let recording = Arc::new(AtomicBool::new(false));
-        let stop = Arc::new(AtomicBool::new(false));
-        hotkey::start(tx.clone(), recording.clone(), stop.clone());
+        hotkey::start(tx.clone());
         let model_ready = model_path().is_file();
         std::thread::Builder::new()
             .name("paddeck-voice".into())
@@ -360,8 +417,6 @@ mod engine {
                         ..Default::default()
                     },
                     ctx: None,
-                    recording,
-                    stop,
                 };
                 e.hooks.send(&e.state);
                 run(e, rx);
@@ -386,16 +441,17 @@ mod engine {
                     e.handle_audio(samples);
                 }
                 VoiceCmd::Listen => {
-                    if e.recording.load(Ordering::SeqCst) {
-                        e.stop.store(true, Ordering::SeqCst);
-                        continue;
-                    }
                     // Modell vorher laden, damit nach dem Sprechen nicht gewartet werden muss
                     if let Err(err) = e.ensure_model() {
                         e.set(|s| {
                             s.status = "error";
                             s.error = Some(err);
                         });
+                        continue;
+                    }
+                    if PTT.stop.load(Ordering::SeqCst) {
+                        // schon losgelassen, während das Modell noch lud
+                        e.set(|s| s.status = "idle");
                         continue;
                     }
                     e.set(|s| {
@@ -405,10 +461,10 @@ mod engine {
                         s.ok = None;
                         s.error = None;
                     });
-                    e.stop.store(false, Ordering::SeqCst);
-                    e.recording.store(true, Ordering::SeqCst);
-                    let result = mic::record(&e.stop);
-                    e.recording.store(false, Ordering::SeqCst);
+                    PTT.recording.store(true, Ordering::SeqCst);
+                    let result = mic::record(&PTT);
+                    PTT.recording.store(false, Ordering::SeqCst);
+                    PTT.stop.store(false, Ordering::SeqCst);
                     // Befehle, die währenddessen kamen (z. B. doppelt gedrückt), verwerfen
                     while let Ok(VoiceCmd::Listen) = rx.try_recv() {}
                     match result {
@@ -431,7 +487,7 @@ mod engine {
         }
 
         #[cfg(not(windows))]
-        pub fn record(_stop: &std::sync::atomic::AtomicBool) -> Result<Vec<f32>, String> {
+        pub fn record(_ptt: &crate::voice::Ptt) -> Result<Vec<f32>, String> {
             Err("PC-Mikrofon gibt es nur unter Windows".into())
         }
 
@@ -440,7 +496,7 @@ mod engine {
 
         #[cfg(windows)]
         mod win {
-            use std::sync::atomic::{AtomicBool, Ordering};
+            use std::sync::atomic::Ordering;
             use std::sync::{Arc, Mutex};
             use std::time::{Duration, Instant};
 
@@ -448,6 +504,7 @@ mod engine {
             use cpal::{SampleFormat, SizedSample};
 
             const MAX_TIME: Duration = Duration::from_secs(7);
+            const MAX_HELD: Duration = Duration::from_secs(15);
             const WAIT_FOR_SPEECH: Duration = Duration::from_secs(4);
             const END_SILENCE: Duration = Duration::from_millis(800);
 
@@ -481,7 +538,7 @@ mod engine {
                 .map_err(|e| format!("Mikrofon lässt sich nicht öffnen: {e}"))
             }
 
-            pub fn record(stop: &AtomicBool) -> Result<Vec<f32>, String> {
+            pub fn record(ptt: &crate::voice::Ptt) -> Result<Vec<f32>, String> {
                 let dev = cpal::default_host()
                     .default_input_device()
                     .ok_or("Kein Mikrofon am PC gefunden")?;
@@ -530,9 +587,13 @@ mod engine {
                         last_loud = Instant::now();
                         speech_at.get_or_insert_with(Instant::now);
                     }
-                    let done_talking = speech_at.is_some() && last_loud.elapsed() >= END_SILENCE;
-                    let nothing = speech_at.is_none() && elapsed >= WAIT_FOR_SPEECH;
-                    if done_talking || nothing || elapsed >= MAX_TIME || stop.load(Ordering::SeqCst)
+                    // beim Halten zählt nur das Loslassen
+                    let held = ptt.held.load(Ordering::SeqCst);
+                    let done_talking =
+                        !held && speech_at.is_some() && last_loud.elapsed() >= END_SILENCE;
+                    let nothing = !held && speech_at.is_none() && elapsed >= WAIT_FOR_SPEECH;
+                    let max = if held { MAX_HELD } else { MAX_TIME };
+                    if done_talking || nothing || elapsed >= max || ptt.stop.load(Ordering::SeqCst)
                     {
                         break;
                     }
@@ -568,9 +629,7 @@ mod engine {
 
     /// Globale Tastenkombi Strg+Alt+V (nur Windows).
     mod hotkey {
-        use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::mpsc::Sender;
-        use std::sync::Arc;
 
         use super::VoiceCmd;
 
@@ -580,14 +639,13 @@ mod engine {
         pub const LABEL: Option<&str> = None;
 
         #[cfg(not(windows))]
-        pub fn start(_tx: Sender<VoiceCmd>, _recording: Arc<AtomicBool>, _stop: Arc<AtomicBool>) {
-            let _ = Ordering::SeqCst;
-        }
+        pub fn start(_tx: Sender<VoiceCmd>) {}
 
         #[cfg(windows)]
-        pub fn start(tx: Sender<VoiceCmd>, recording: Arc<AtomicBool>, stop: Arc<AtomicBool>) {
+        pub fn start(tx: Sender<VoiceCmd>) {
+            use std::time::{Duration, Instant};
             use windows::Win32::UI::Input::KeyboardAndMouse::{
-                RegisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT,
+                GetAsyncKeyState, RegisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT,
             };
             use windows::Win32::UI::WindowsAndMessaging::{GetMessageW, MSG, WM_HOTKEY};
 
@@ -606,11 +664,15 @@ mod engine {
                     let mut msg = MSG::default();
                     while GetMessageW(&mut msg, None, 0, 0).as_bool() {
                         if msg.message == WM_HOTKEY {
-                            if recording.load(Ordering::SeqCst) {
-                                stop.store(true, Ordering::SeqCst);
-                            } else {
-                                let _ = tx.send(VoiceCmd::Listen);
+                            crate::voice::PTT.press(&tx);
+                            // Push-to-Talk: warten, bis V losgelassen wird
+                            let start = Instant::now();
+                            while GetAsyncKeyState('V' as i32) < 0
+                                && start.elapsed() < Duration::from_secs(20)
+                            {
+                                std::thread::sleep(Duration::from_millis(25));
                             }
+                            crate::voice::PTT.release();
                         }
                     }
                 })
@@ -620,6 +682,35 @@ mod engine {
 
     #[cfg(test)]
     mod tests {
+        #[test]
+        fn push_to_talk() {
+            use super::super::*;
+            let p = Ptt {
+                held: AtomicBool::new(false),
+                stop: AtomicBool::new(false),
+                recording: AtomicBool::new(false),
+                pressed: Mutex::new(None),
+            };
+            let (tx, rx) = std::sync::mpsc::channel();
+            // kurz tippen: Aufnahme läuft weiter (bis Ruhe)
+            p.press(&tx);
+            assert!(matches!(rx.try_recv(), Ok(VoiceCmd::Listen)));
+            p.release();
+            assert!(!p.held.load(Ordering::SeqCst) && !p.stop.load(Ordering::SeqCst));
+            // halten: Loslassen beendet
+            p.press(&tx);
+            assert!(matches!(rx.try_recv(), Ok(VoiceCmd::Listen)));
+            *p.pressed.lock().unwrap() = Some(Instant::now() - Duration::from_millis(600));
+            p.release();
+            assert!(p.stop.load(Ordering::SeqCst));
+            // drücken während Aufnahme: beendet, keine neue
+            p.recording.store(true, Ordering::SeqCst);
+            p.stop.store(false, Ordering::SeqCst);
+            p.press(&tx);
+            assert!(p.stop.load(Ordering::SeqCst));
+            assert!(rx.try_recv().is_err());
+        }
+
         #[test]
         fn cleans_whisper_noise() {
             assert_eq!(super::clean(" [BLANK_AUDIO] "), "");

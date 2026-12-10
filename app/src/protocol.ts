@@ -137,7 +137,7 @@ export type Command =
   | { action: 'soundboard.play'; target: string }
   | { action: 'soundboard.stop' | 'soundboard.random' | 'soundboard.clip' | 'soundboard.voiceToggle' }
   | { action: 'app.launch'; target: string }
-  | { action: 'voice.listen' | 'voice.download' }
+  | { action: 'voice.listen' | 'voice.hold' | 'voice.release' | 'voice.download' }
   | { action: 'voice.text'; target: string }
   | { action: 'power.lock' | 'power.monitorOff' | 'power.sleep' | 'power.restart' | 'power.shutdown' };
 

@@ -48,7 +48,8 @@ Every command is `{"type":"cmd","action":"…", …}`.
 | `spotify.refresh`, `spotify.disconnect` | – |
 | `soundboard.play` | `target` = sound id |
 | `soundboard.stop`, `soundboard.random`, `soundboard.clip`, `soundboard.voiceToggle` | – |
-| `voice.listen` | – record with the **PC** microphone (again while recording = stop) |
+| `voice.listen` | – record with the **PC** microphone until a short silence (again while recording = stop) |
+| `voice.hold` / `voice.release` | – push-to-talk with the PC mic: record from `hold` until `release`. A release within 350 ms counts as a tap and falls back to `voice.listen` behaviour |
 | `voice.download` | – download/load the speech model now |
 | `voice.text` | `target` = English command as text (skips speech recognition) |
 

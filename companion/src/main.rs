@@ -496,13 +496,18 @@ async fn handle_text(text: &str, shared: &Shared) {
     }
 
     match action.as_str() {
-        "voice.listen" | "voice.download" => {
-            let cmd = if action == "voice.listen" {
-                voice::VoiceCmd::Listen
-            } else {
-                voice::VoiceCmd::Download
-            };
-            let _ = shared.voice.lock().unwrap().send(cmd);
+        "voice.listen" | "voice.hold" | "voice.release" | "voice.download" => {
+            let tx = shared.voice.lock().unwrap().clone();
+            match action.as_str() {
+                // antippen: zuhören bis Ruhe ist (nochmal = stopp)
+                "voice.listen" => voice::PTT.toggle(&tx),
+                // Push-to-Talk: halten = aufnehmen bis Loslassen
+                "voice.hold" => voice::PTT.press(&tx),
+                "voice.release" => voice::PTT.release(),
+                _ => {
+                    let _ = tx.send(voice::VoiceCmd::Download);
+                }
+            }
             return;
         }
         "voice.text" => {

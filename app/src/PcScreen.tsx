@@ -83,6 +83,31 @@ function Dashboard({ info, settings }: { info: LocalInfo; settings: ConnectionSe
     setHistory((h) => [item, ...h].slice(0, 12));
   }, [voice]);
 
+  // Leertaste halten = Push-to-Talk (nicht beim Tippen im Textfeld)
+  const { pressIn, pressOut } = v;
+  useEffect(() => {
+    const typing = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
+    };
+    const down = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' || e.repeat || typing(e)) return;
+      e.preventDefault();
+      pressIn();
+    };
+    const up = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' || typing(e)) return;
+      e.preventDefault();
+      pressOut();
+    };
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    return () => {
+      window.removeEventListener('keydown', down);
+      window.removeEventListener('keyup', up);
+    };
+  }, [pressIn, pressOut]);
+
   const runTyped = () => {
     const t = typed.trim();
     if (!t) return;
@@ -153,7 +178,8 @@ function Dashboard({ info, settings }: { info: LocalInfo; settings: ConnectionSe
             <>
               <View style={styles.voiceRow}>
                 <Pressable
-                  onPress={v.listen}
+                  onPressIn={v.pressIn}
+                  onPressOut={v.pressOut}
                   accessibilityRole="button"
                   accessibilityLabel="Sprachbefehl aufnehmen"
                   style={({ pressed }) => [
@@ -176,8 +202,9 @@ function Dashboard({ info, settings }: { info: LocalInfo; settings: ConnectionSe
                     </View>
                   ) : null}
                   <Text style={styles.dim}>
-                    Überall am PC: <Text style={styles.kbd}>{voice.hotkey ?? info.hotkey}</Text> drücken und sprechen.
-                    {v.deviceMic ? ' Hier im Browser nimmt das Mikro dieses PCs auf.' : ''}
+                    Überall am PC: <Text style={styles.kbd}>{voice.hotkey ?? info.hotkey}</Text> halten und sprechen,
+                    loslassen zum Senden. Kurz drücken = freihändig (hört auf, wenn du still bist). Hier auf der Seite
+                    geht auch die <Text style={styles.kbd}>Leertaste</Text>.
                   </Text>
                   {voice.mic ? <Text style={styles.small}>Mikrofon: {voice.mic}</Text> : null}
                   {v.micError ? <Text style={[styles.small, { color: colors.warn }]}>{v.micError}</Text> : null}

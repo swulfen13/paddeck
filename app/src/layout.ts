@@ -105,7 +105,7 @@ const key = (x: number, y: number, config: WidgetConfig): Widget => ({
   x,
   y,
   w: 1,
-  h: 2,
+  h: 1,
   config,
 });
 
@@ -150,6 +150,7 @@ export function defaultLayout(): Layout {
           key(5, 4, { label: 'Letzte App', sub: 'Alt+Tab', icon: 'swap-horizontal-outline', combo: 'alt+tab' }),
           key(6, 4, { label: 'Song liken', sub: 'Spotify', icon: 'heart-outline', action: 'spotify.like' }),
           key(7, 4, { label: 'Übersicht', sub: 'Win+Tab', icon: 'grid-outline', combo: 'win+tab' }),
+          at('voice', 0, 5, 8, 1),
         ],
       },
       {
